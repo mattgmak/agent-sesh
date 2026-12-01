@@ -31,6 +31,9 @@ const branchCache = new Map<string, { branch?: string; at: number }>();
 /** Cross-extension channels emitted by pi-interactive-subagents and ctx_bg. */
 export const CH_SUBAGENTS_RUNNING = "agent-sesh:subagents-running:v1";
 export const CH_BG_JOBS_RUNNING = "agent-sesh:background-jobs-running:v1";
+/** Permission channels emitted by gotgenes/pi-permission-system. */
+export const CH_PERMISSIONS_UI_PROMPT = "permissions:ui_prompt";
+export const CH_PERMISSIONS_DECISION = "permissions:decision";
 /** An activity file older than this belongs to a subagent that already ended. */
 export const subagentActivityFreshMs = 120_000;
 
@@ -481,6 +484,19 @@ function payloadRecord(payload: unknown): Record<string, unknown> | undefined {
 		: undefined;
 }
 
+/** Request id from a permissions:ui_prompt or permissions:decision payload. */
+export function permissionRequestId(payload: unknown): string | undefined {
+	const requestId = payloadRecord(payload)?.requestId;
+	return typeof requestId === "string" && requestId ? requestId : undefined;
+}
+
+/** Status to restore after a permission decision; a denied ask keeps working. */
+export function permissionDecisionStatus(
+	payload: unknown,
+): "tool_call" | "working" {
+	return payloadRecord(payload)?.result === "deny" ? "working" : "tool_call";
+}
+
 function runningCount(value: unknown): number | undefined {
 	if (typeof value !== "number" || !Number.isFinite(value)) {
 		return undefined;
@@ -803,6 +819,8 @@ export default function piAgentSeshExtension(pi: ExtensionAPI): void {
 	let lastTitle = "pi session";
 	let currentCtx: ExtensionContext | undefined;
 	const unsubscribers: Array<() => void> = [];
+	/** Open permission asks; a sibling gate must not clear a live prompt. */
+	const pendingPermissionIds = new Set<string>();
 
 	// No ctx.isIdle() gate on the counter writes: a stop event lands after the
 	// agent settled, and the count must still fall.
@@ -824,6 +842,28 @@ export default function piAgentSeshExtension(pi: ExtensionAPI): void {
 		await writeRunningCounters(id, { bg_jobs_running: pending });
 	}
 
+	async function handlePermissionPrompt(payload: unknown): Promise<void> {
+		const id = currentCtx?.sessionManager.getSessionId();
+		const requestId = permissionRequestId(payload);
+		if (!id || !requestId) {
+			return;
+		}
+		pendingPermissionIds.add(requestId);
+		await setStatus(id, "awaiting_input");
+	}
+
+	async function handlePermissionDecision(payload: unknown): Promise<void> {
+		const id = currentCtx?.sessionManager.getSessionId();
+		const requestId = permissionRequestId(payload);
+		if (!id || !requestId || !pendingPermissionIds.delete(requestId)) {
+			return;
+		}
+		if (pendingPermissionIds.size > 0) {
+			return;
+		}
+		await setStatus(id, permissionDecisionStatus(payload));
+	}
+
 	// A session_shutdown without a reload would otherwise leave the counters
 	// dead, so every start re-subscribes when nothing is registered.
 	function subscribeChannelEvents(): void {
@@ -841,10 +881,17 @@ export default function piAgentSeshExtension(pi: ExtensionAPI): void {
 			events.on(CH_BG_JOBS_RUNNING, (payload) => {
 				writeBgCount(payload).catch(() => {});
 			}),
+			events.on(CH_PERMISSIONS_UI_PROMPT, (payload) => {
+				handlePermissionPrompt(payload).catch(() => {});
+			}),
+			events.on(CH_PERMISSIONS_DECISION, (payload) => {
+				handlePermissionDecision(payload).catch(() => {});
+			}),
 		);
 	}
 
 	function unsubscribeChannelEvents(): void {
+		pendingPermissionIds.clear();
 		for (const off of unsubscribers.splice(0)) {
 			try {
 				off();

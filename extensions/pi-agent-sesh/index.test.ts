@@ -13,6 +13,8 @@ import {
 	resolveSubagentsRunning,
 	resolveUpsertStatus,
 	mergeSessions,
+	permissionDecisionStatus,
+	permissionRequestId,
 	sessionStartCounters,
 	setStatus,
 	shouldApplyStatusTransition,
@@ -346,4 +348,24 @@ test("counter writes and status writes keep every other field", async () => {
 			process.env.XDG_STATE_HOME = previous;
 		}
 	}
+});
+
+test("permissionRequestId reads the request id and rejects junk", () => {
+	assert.equal(
+		permissionRequestId({ requestId: "req-1", result: "allow" }),
+		"req-1",
+	);
+	assert.equal(permissionRequestId({ requestId: "" }), undefined);
+	assert.equal(permissionRequestId("nope"), undefined);
+});
+
+test("permissionDecisionStatus maps deny to working and allow to tool_call", () => {
+	assert.equal(
+		permissionDecisionStatus({ result: "deny" }),
+		"working",
+	);
+	assert.equal(
+		permissionDecisionStatus({ result: "allow" }),
+		"tool_call",
+	);
 });
