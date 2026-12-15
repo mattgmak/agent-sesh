@@ -10,7 +10,8 @@
 #
 # Per size it asserts:
 #   - no "panicked" in the capture
-#   - the fuzzy highlight background 48;5;8 is present on matched characters
+#   - the fuzzy highlight background is present on matched characters,
+#     48;5;8 without COLORTERM and 48;2;127;127;127 under a TrueColor profile
 #   - the row text reads as one string (no interleaved glyphs from a stale cell)
 #   - the help footer sits on the second-to-last row
 #
@@ -158,9 +159,9 @@ for size in $SIZES; do
     *) pass "$size no panic" ;;
   esac
 
-  grep -q "${ESC}\[48;5;8m" "$CAPTURE" \
-    && pass "$size highlight background 48;5;8" \
-    || fail "$size no 48;5;8 highlight"
+  grep -q -e "${ESC}\[48;5;8m" -e "${ESC}\[48;2;127;127;127m" "$CAPTURE" \
+    && pass "$size highlight background 48;5;8 or 48;2;127;127;127" \
+    || fail "$size no highlight background"
 
   # A stale cell duplicates the tail of the previous row text. The nerd font
   # status icon must survive too. Strip the SGR codes first, so the check reads
