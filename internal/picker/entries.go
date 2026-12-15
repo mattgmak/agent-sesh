@@ -3,8 +3,11 @@ package picker
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
+	"charm.land/lipgloss/v2/compat"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/mattgmak/agent-sesh/internal/config"
 	"github.com/mattgmak/agent-sesh/internal/registry"
@@ -283,4 +286,115 @@ func formatSessionEntry(session registry.Session, width int) []string {
 
 func formatSessionLine(session registry.Session, width int) string {
 	return strings.Join(formatSessionEntry(session, width), "\n")
+}
+
+// lineToken is one piece of a rendered line: an SGR escape sequence or a
+// run of visible runes.
+type lineToken struct {
+	esc  bool
+	text string
+}
+
+func splitLineTokens(line string) []lineToken {
+	var toks []lineToken
+	var visible strings.Builder
+	flush := func() {
+		if visible.Len() > 0 {
+			toks = append(toks, lineToken{false, visible.String()})
+			visible.Reset()
+		}
+	}
+	for i := 0; i < len(line); {
+		if line[i] == 0x1b {
+			flush()
+			j := i + 1
+			for j < len(line) && line[j] != 'm' {
+				j++
+			}
+			if j < len(line) {
+				j++
+			}
+			toks = append(toks, lineToken{true, line[i:j]})
+			i = j
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(line[i:])
+		visible.WriteRune(r)
+		i += size
+	}
+	flush()
+	return toks
+}
+
+// highlightFuzzy wraps the characters query matches in fuzzyHighlightStyle.
+// It runs after truncation: escapes carry no width, so the line keeps its
+// width. The last active SGR sequence is re-applied after each highlighted
+// run, so a meta chunk keeps its own foreground hue.
+func highlightFuzzy(line, query string) string {
+	if query == "" || compat.Profile == colorprofile.Ascii {
+		return line
+	}
+	toks := splitLineTokens(line)
+	var visible strings.Builder
+	for _, tok := range toks {
+		if !tok.esc {
+			visible.WriteString(tok.text)
+		}
+	}
+	match, ok := MatchPositions(visible.String(), query)
+	if !ok {
+		return line
+	}
+	matched := make(map[int]bool, len(match.Positions))
+	for _, p := range match.Positions {
+		matched[p] = true
+	}
+
+	var out strings.Builder
+	active := ""
+	off := 0
+	runStart := -1
+	flushRun := func() {
+		if runStart < 0 {
+			return
+		}
+		out.WriteString(fuzzyHighlightStyle.Render(visible.String()[runStart:off]))
+		out.WriteString(active)
+		runStart = -1
+	}
+	for _, tok := range toks {
+		if tok.esc {
+			flushRun()
+			active = tok.text
+			out.WriteString(tok.text)
+			continue
+		}
+		for _, r := range tok.text {
+			if matched[off] {
+				if runStart < 0 {
+					runStart = off
+				}
+			} else {
+				if runStart >= 0 {
+					flushRun()
+				}
+				out.WriteRune(r)
+			}
+			off += utf8.RuneLen(r)
+		}
+	}
+	flushRun()
+	return ensureResetSuffix(out.String())
+}
+
+// formatSessionEntryFuzzy renders the entry like formatSessionEntry and then
+// highlights the characters query matches on every line.
+func formatSessionEntryFuzzy(query string) func(registry.Session, int) []string {
+	return func(session registry.Session, width int) []string {
+		lines := formatSessionEntry(session, width)
+		for i := range lines {
+			lines[i] = highlightFuzzy(lines[i], query)
+		}
+		return lines
+	}
 }

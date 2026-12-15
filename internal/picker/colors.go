@@ -29,6 +29,11 @@ var (
 	dimStyle   = lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(8)).Faint(true)
 	faintStyle = lipgloss.NewStyle().Faint(true)
 
+	// fuzzyHighlightStyle marks the characters a typed query matched: grey
+	// background plus bold. The chunk style re-applies its own foreground
+	// after the highlight reset, so each chunk keeps its hue.
+	fuzzyHighlightStyle = lipgloss.NewStyle().Background(lipgloss.ANSIColor(8)).Bold(true)
+
 	// railThumbStyle paints the scrollbar thumb; dimStyle paints the track.
 	railThumbStyle = lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(8)).Faint(true)
 )

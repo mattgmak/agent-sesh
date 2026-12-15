@@ -122,6 +122,23 @@ if win=$(ui_window tui "$BIN"); then
   if [ -n "$MARK" ]; then
     check "$win" "renders the selected pane preview" "$MARK"
   fi
+  # Type a query: the native picker highlights matched characters with a
+  # background escape (48;5;8), which capture-pane -e shows. The text input
+  # and the empty-state styles never use that background, so the code can
+  # only come from the highlight.
+  $TMOUX_BIN -S "$SOCKET" send-keys -t "${win%% *}" e2e
+  CUR=$OUT/capture-tui-highlight.txt
+  n=0
+  while [ "$n" -lt 75 ]; do
+    $TMOUX_BIN -S "$SOCKET" capture-pane -e -p -t "e2e:tui" >"$CUR" 2>/dev/null
+    if grep -Fq '48;5;8' "$CUR"; then
+      pass "highlights the typed query"
+      break
+    fi
+    sleep 0.2
+    n=$((n + 1))
+  done
+  [ "$n" -lt 75 ] || fail "highlights the typed query"
   if close_window "${win%% *}"; then
     pass "q quits the picker"
   else

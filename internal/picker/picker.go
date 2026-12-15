@@ -371,7 +371,7 @@ func (m model) filteredSessions() []registry.Session {
 	}
 	out := make([]registry.Session, 0, len(m.sessions))
 	for i, session := range m.sessions {
-		if strings.Contains(haystacks[i], query) {
+		if Matches(haystacks[i], query) {
 			out = append(out, session)
 		}
 	}
@@ -1030,6 +1030,14 @@ func (m model) renderFrame(footer string) string {
 	listWidth := m.contentWidth()
 	items := m.displaySessions()
 	filtered := strings.TrimSpace(m.filter.Value()) != ""
+	query := strings.TrimSpace(strings.ToLower(m.filter.Value()))
+
+	// The frame cache keys on the footer, which carries the filter line, so a
+	// changed query misses the cache and re-renders with the new highlight.
+	renderEntry := formatSessionEntry
+	if query != "" {
+		renderEntry = formatSessionEntryFuzzy(query)
+	}
 
 	var listBody string
 	switch {
@@ -1050,7 +1058,7 @@ func (m model) renderFrame(footer string) string {
 				emptyText:  emptyText,
 				scrollRail: true,
 			},
-			formatSessionEntry,
+			renderEntry,
 		)
 	}
 
