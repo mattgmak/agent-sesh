@@ -17,6 +17,15 @@
     # Optional sesh-style picker: `agent-sesh fzf` requires fzf.
     pkgs.fzf
     pkgs.golangci-lint
+    # Rust toolchain for the rust/ port. This nixpkgs revision has no
+    # rust-bin attribute, so the toolchain comes as top-level packages.
+    # stdenv.cc provides the linker cargo needs (the .cargo/config.toml
+    # build.linker entry is ignored by cargo).
+    pkgs.rustc
+    pkgs.cargo
+    pkgs.rustfmt
+    pkgs.clippy
+    pkgs.stdenv.cc
   ];
 
   # https://devenv.sh/languages/
@@ -64,6 +73,23 @@
 
       echo "=== gotest ==="
       go test -count=1 ./...
+      echo "ok"
+
+      # rust/app is the cargo workspace root; rust/picker-rs is a standalone
+      # package, so each crate gets its own run from its own directory.
+      echo "=== cargo fmt ==="
+      (cd rust/app && cargo fmt --all --check)
+      (cd rust/picker-rs && cargo fmt --check)
+      echo "ok"
+
+      echo "=== cargo clippy ==="
+      (cd rust/app && cargo clippy --all-targets)
+      (cd rust/picker-rs && cargo clippy --all-targets)
+      echo "ok"
+
+      echo "=== cargo test ==="
+      (cd rust/app && cargo test)
+      (cd rust/picker-rs && cargo test)
       echo "ok"
 
       echo "All checks passed."
