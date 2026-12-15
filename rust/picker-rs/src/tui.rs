@@ -2088,3 +2088,22 @@ mod schedule {
         assert_ne!(preview_content_key("abc"), preview_content_key("abd"));
     }
 }
+
+#[cfg(test)]
+mod tmp_dbg {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn dbg_row() {
+        let s = json!({
+            "id": "golden-a", "pi_session_name": "golden-alpha",
+            "tmux_session": "gold", "agent": "pi", "model": "deepseek-v4.1-flash-staging",
+            "branch": "golden-alpha-branch", "status": "working",
+            "tmux_window": "1", "tmux_pane": "1", "tmux_target": "%1",
+        });
+        let lines = row_lines(&s, "", 100, Profile::Ansi256);
+        for l in &lines {
+            eprintln!("ROW|{}|", crate::tui::line_text_pub(l));
+        }
+    }
+}

@@ -21,30 +21,35 @@ Ramsay, x86-64, go 1.26.10, rustc 1.99.0, release builds, one run.
 
 | case | Go ms/op | Rust ms/op | ratio | winner |
 | --- | ---: | ---: | ---: | --- |
-| fuzzy/score | 0.2112 | 0.1503 | 1.41x | rust |
-| fuzzy/match_positions | 0.2147 | 0.1680 | 1.28x | rust |
-| fuzzy/filter | 0.2164 | 0.1504 | 1.44x | rust |
-| registry/load | 0.8351 | 0.8091 | 1.03x | rust |
-| registry/sanitize | 0.0502 | 1.4670 | 0.03x | go |
-| registry/prune | 0.0087 | 1.4609 | 0.01x | go |
-| registry/sort | 0.4454 | 0.6014 | 0.74x | go |
-| registry/persist | 0.6776 | 1.2069 | 0.56x | go |
-| ansi/truncate | 0.0608 | 0.0242 | 2.51x | rust |
-| ansi/clip_line | 0.0637 | 0.0262 | 2.43x | rust |
-| ansi/wrap | 0.1353 | 0.0851 | 1.59x | rust |
-| ansi/clip_lines_tail | 0.0134 | 0.0115 | 1.17x | rust |
-| layout/scroll_rail | 0.0366 | 0.0003 | 127.38x | rust |
-| layout/geometry | 0.0030 | 0.0012 | 2.50x | rust |
-| preview/sgr | 0.0748 | 0.0742 | 1.01x | rust |
-| preview/highlight | 5.9396 | 1.5860 | 3.74x | rust |
-| tmux/snapshot | 1.0820 | 1.0754 | 1.01x | rust |
+| fuzzy/score | 0.2091 | 0.1457 | 1.44x | rust |
+| fuzzy/match_positions | 0.2098 | 0.1466 | 1.43x | rust |
+| fuzzy/filter | 0.2110 | 0.1475 | 1.43x | rust |
+| registry/load | 0.8548 | 0.7900 | 1.08x | rust |
+| registry/sanitize | 0.0505 | 1.2262 | 0.04x | go |
+| registry/prune | 0.0088 | 1.2291 | 0.01x | go |
+| registry/sort | 0.4825 | 0.4057 | 1.19x | rust |
+| registry/persist | 0.7453 | 1.0056 | 0.74x | go |
+| ansi/truncate | 0.0612 | 0.0260 | 2.35x | rust |
+| ansi/clip_line | 0.0637 | 0.0276 | 2.31x | rust |
+| ansi/wrap | 0.1359 | 0.0832 | 1.63x | rust |
+| ansi/clip_lines_tail | 0.0135 | 0.0108 | 1.25x | rust |
+| layout/scroll_rail | 0.0365 | 0.0003 | 133.46x | rust |
+| layout/geometry | 0.0030 | 0.0012 | 2.60x | rust |
+| preview/sgr | 0.0745 | 0.0716 | 1.04x | rust |
+| preview/highlight | 5.9923 | 1.5514 | 3.86x | rust |
+| tmux/snapshot | 1.1265 | 1.1519 | 0.98x | go |
 
-Cold `agent-sesh list`, mean over 60 spawns: Go 0.257 ms, Rust 0.261 ms,
-0.98x go, inside the noise.
+Cold `agent-sesh list`, mean over 60 spawns: Go 0.327 ms, Rust 0.305 ms,
+1.07x rust, inside the noise.
 
 ## Read on every Rust loss
 
-### registry/sanitize and registry/prune — 0.03x and 0.01x
+Three rows lose: `registry/sanitize`, `registry/prune` and `registry/persist`.
+`tmux/snapshot` sits at 0.98x, which is noise. All three losses trace to one
+cause: the Rust registry port moves `serde_json::Value`, and Go moves typed
+structs.
+
+### registry/sanitize and registry/prune — 0.04x and 0.01x
 
 The largest loss and the most interesting one. `registry-rs` exposes
 `sanitize(sessions: Value, opts: Value) -> Value`, while Go's
@@ -60,14 +65,15 @@ Fix order: return typed rows or a borrowed slice, then a `HashMap` for both
 the target index and the live-pane set. This is an interface cost, not a
 compute cost, so the Rust scorer and renderer numbers stay valid.
 
-### registry/sort — 0.61x
+### registry/sort — 1.19x
 
-`sort_sessions` sorts `Value`, so the comparator compares JSON objects through
-dynamic dispatch and string keys. Go's `SortSessions` compares typed fields on
-`registry.Session`. Same cause as sanitize: the JSON boundary. Sorting 200
-rows costs 0.23 ms of pure comparator overhead.
+A Rust win, and it moved 0.45x once the harness stopped re-encoding the
+registry inside the timed region. `sort_sessions` still sorts `Value`, so the
+comparator compares JSON objects through dynamic dispatch and string keys,
+while Go compares typed fields. The remaining margin is small enough that a
+re-run can flip it.
 
-### registry/persist — 0.56x
+### registry/persist — 0.74x
 
 `save` serializes the whole registry and writes it. Go's `Save` marshals typed
 structs with `encoding/json`, which is faster on this shape because the Go
@@ -75,9 +81,10 @@ structs are small and `Session` derives no custom serializer. Rust also writes
 through `Value`, so it encodes twice on the sanitize path. The file write
 itself is shared, so the gap is encode only.
 
-### preview/sgr — 1.01x
+### preview/sgr — 1.04x
 
-A tie, and the only row that is not a Rust win. Go's `splitLineTokens` scans for
+A tie. Rust truncates and expands SGR into cell styles, Go only scans and
+slices, so the two numbers are not the same job. Go's `splitLineTokens` scans for
 `0x1b..m` runs and slices. Rust's `preview_cells` truncates first through
 `port::truncate_ansi`, then walks the string applying SGR into a ratatui
 `Style`, then expands wide characters. Rust does strictly more work and lands
@@ -86,14 +93,14 @@ of two different jobs, not that Go wins the same job.
 
 ## Read on the Rust wins worth a second look
 
-`layout/scroll_rail` at 127.38x is not a geometry win. Both sides return 30
+`layout/scroll_rail` at 133.46x is not a geometry win. Both sides return 30
 cells and compute the same thumb and start. Go spends 36 us inside lipgloss
 `Style.Render`, 30 times per call. Rust spends 0.3 us on 30
 `RAIL_THUMB.to_string()` allocations. The ratio measures lipgloss against a
 string literal. Rust still allocates per cell where a `&'static str` would do,
 so the real headroom is larger than the table shows.
 
-`preview/highlight` at 3.74x is real. Go's `formatSessionEntryFuzzy` re-renders
+`preview/highlight` at 3.86x is real. Go's `formatSessionEntryFuzzy` re-renders
 every matched run through lipgloss and re-applies the last active SGR after
 each run. Rust builds `Span` vectors with one `Modifier::REVERSED`.
 

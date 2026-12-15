@@ -28,6 +28,7 @@ mod width;
 
 /// `port.rs` opens with `use crate::tui` and closes with `tui::run()`. The
 /// real tui now sits at the crate root, so this shim points back at it.
+#[allow(dead_code)]
 mod tui {
     pub fn run() -> Result<(), String> {
         super::run()
@@ -171,7 +172,9 @@ fn main() {
     let panes_json = serde_json::json!({ "live_panes": panes });
     let profile = picker_rs::port::Profile::TrueColor;
 
-    let cases: Vec<(&str, Box<dyn Fn(usize) -> u64 + '_>)> = vec![
+    // Boxed so the case table can hold closures of different shapes.
+    type Case<'a> = Box<dyn Fn(usize) -> u64 + 'a>;
+    let cases: Vec<(&str, Case)> = vec![
         (
             "fuzzy/score",
             Box::new(|i: usize| {
@@ -214,19 +217,16 @@ fn main() {
         (
             "registry/sanitize",
             Box::new(|_| {
-                let opts = serde_json::json!({ "live_panes": panes.clone() });
-                registry_rs::port::sanitize(
-                    serde_json::to_value(sessions.clone()).unwrap_or(Value::Null),
-                    opts,
-                )
-                .map(|v| {
-                    v.as_array().map_or(0, |pair| {
-                        pair.iter()
-                            .map(|x| x.as_array().map_or(0, Vec::len))
-                            .sum::<usize>()
-                    }) as u64
-                })
-                .unwrap_or(1)
+                let opts = panes_json.clone();
+                registry_rs::port::sanitize(sessions_json.clone(), opts)
+                    .map(|v| {
+                        v.as_array().map_or(0, |pair| {
+                            pair.iter()
+                                .map(|x| x.as_array().map_or(0, Vec::len))
+                                .sum::<usize>()
+                        }) as u64
+                    })
+                    .unwrap_or(1)
             }),
         ),
         (
@@ -234,37 +234,28 @@ fn main() {
             Box::new(|_| {
                 // registry-rs has no PruneMissingPanes entry point, so sanitize
                 // with live_panes is the Rust prune.
-                let opts = serde_json::json!({ "live_panes": panes.clone() });
-                registry_rs::port::sanitize(
-                    serde_json::to_value(sessions.clone()).unwrap_or(Value::Null),
-                    opts,
-                )
-                .map(|v| {
-                    v.as_array()
-                        .and_then(|pair| pair.first())
-                        .map_or(0, |kept| kept.as_array().map_or(0, Vec::len))
-                        as u64
-                })
-                .unwrap_or(1)
+                let opts = panes_json.clone();
+                registry_rs::port::sanitize(sessions_json.clone(), opts)
+                    .map(|v| {
+                        v.as_array()
+                            .and_then(|pair| pair.first())
+                            .map_or(0, |kept| kept.as_array().map_or(0, Vec::len))
+                            as u64
+                    })
+                    .unwrap_or(1)
             }),
         ),
         (
             "registry/sort",
             Box::new(|_| {
-                registry_rs::port::sort_sessions(
-                    serde_json::to_value(sessions.clone()).unwrap_or(Value::Null),
-                )
-                .map_or(1, |_| sessions.len() as u64)
+                registry_rs::port::sort_sessions(sessions_json.clone())
+                    .map_or(1, |_| sessions.len() as u64)
             }),
         ),
         (
             "registry/persist",
             Box::new(|_| {
-                registry_rs::port::save(
-                    out_path.clone(),
-                    serde_json::to_value(sessions.clone()).unwrap_or(Value::Null),
-                )
-                .map_or(1, |_| 1)
+                registry_rs::port::save(out_path.clone(), sessions_json.clone()).map_or(1, |_| 1)
             }),
         ),
         (
@@ -332,7 +323,7 @@ fn main() {
                     sum += picker_rs::tui::content_width(w) as i64;
                     sum += picker_rs::tui::visible_count(h as u16) as i64;
                     sum += picker_rs::tui::body_rows(h as u16) as i64;
-                    sum += picker_rs::tui::split_active(w as usize, h as u16, i % 2) as i64;
+                    sum += picker_rs::tui::split_active(w, h as u16, i % 2) as i64;
                 }
                 sum as u64
             }),
@@ -381,7 +372,7 @@ fn main() {
     ];
 
     for (name, run) in &cases {
-        let ns = measure(|i| run(i));
+        let ns = measure(run);
         println!("CORE\t{name}\t{ns:.1}");
     }
 }
