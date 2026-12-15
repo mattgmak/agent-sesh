@@ -21,7 +21,17 @@
 #   sh scripts/tui-golden.sh              compare both binaries against the goldens
 #   sh scripts/tui-golden.sh --update     rewrite tests/golden/<case>.txt
 #   SKIP_BUILD=1 sh scripts/tui-golden.sh reuse the binaries in the run dir
-#   KEEP=1 sh scripts/tui-golden.sh       leave the toy server up
+#   KEEP=1 sh scripts/tui-golden.sh       leave the toy server and run dir up
+#   TRACE=1 sh scripts/tui-golden.sh      trace every command, to find a hang
+#
+# Bounds. CASE_TIMEOUT caps one case in seconds, default 90. A case that
+# overruns is killed, its toy server dropped and the case reported as a
+# failure, so the gate fails instead of hanging a switch. The run dir is
+# fixed and the EXIT trap clears it, so repeated runs leak no servers.
+#
+# The script runs bare and inside devenv. It builds the Go binary with
+# CGO_ENABLED=0 and points cargo at a store gcc-wrapper when no C compiler
+# is on PATH.
 #
 # Exit code: 0 when every case matches, 1 otherwise.
 set -u
@@ -33,9 +43,11 @@ SOCKET=tui-golden.sock
 UPDATE=0
 SKIP_BUILD=${SKIP_BUILD:-0}
 KEEP=${KEEP:-0}
+CASE_TIMEOUT=${CASE_TIMEOUT:-90}
 for arg in "$@"; do
   [ "$arg" = --update ] && UPDATE=1
 done
+[ "${TRACE:-0}" = 1 ] && set -x
 
 # Terminal sizes to cover. The Go picker splits at 80 columns and clamps the
 # list column to 40..60, so every size exercises a different branch.
@@ -70,12 +82,41 @@ unset TMUX TMUX_PANE
 GO_BIN=$RUN/agent-sesh-go
 RUST_BIN=$RUN/agent-sesh-rust
 
+# Outside devenv no C compiler is on PATH and cargo then fails with
+# "linker cc not found". Fall back to a store gcc-wrapper before giving up.
+if ! command -v cc >/dev/null 2>&1; then
+  for candidate in /nix/store/*gcc-wrapper*/bin/cc /nix/store/*/bin/cc; do
+    [ -x "$candidate" ] && CC_FOUND=$candidate && break
+  done
+  if [ -n "${CC_FOUND:-}" ]; then
+    export CC=$CC_FOUND
+    # cargo reads the target linker, not CC, so name it per triple.
+    triple=$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')
+    [ -n "$triple" ] &&
+      export "CARGO_TARGET_$(printf '%s' "$triple" | tr 'a-z-' 'A-Z_')_LINKER=$CC_FOUND"
+  fi
+fi
+
+# One exit path for the toy server and the run artifacts, so a hang or an
+# abort cannot leak either. tmux prefixes the socket path with TMUX_TMPDIR.
+cleanup() {
+  tmux -L "$SOCKET" kill-server 2>/dev/null || :
+  [ "$KEEP" = 1 ] && return 0
+  rm -r "$RUN/state" 2>/dev/null || :
+  rm -f "$RUN"/*.raw "$RUN"/*.txt "$RUN"/*.done 2>/dev/null || :
+  return 0
+}
+trap cleanup EXIT
+
 if [ "$SKIP_BUILD" = 1 ]; then
   [ -x "$GO_BIN" ] && [ -x "$RUST_BIN" ] || { say "SKIP_BUILD=1 but a binary is missing"; exit 1; }
 else
   section build
+  cleanup
   mkdir -p "$RUN"
-  (cd "$REPO" && go build -o "$GO_BIN" ./cmd/agent-sesh) || exit 1
+  # CGO off: the Go picker needs no cgo, and this keeps the build working
+  # outside devenv where no C compiler is on PATH.
+  (cd "$REPO" && CGO_ENABLED=0 go build -o "$GO_BIN" ./cmd/agent-sesh) || exit 1
   pass "go build"
   (cd "$REPO/rust/app" && cargo build --offline) || exit 1
   cp "$REPO/rust/app/target/debug/agent-sesh" "$RUST_BIN"
@@ -85,8 +126,8 @@ fi
 # --- fixture -----------------------------------------------------------------
 
 seed() {
-  tmux -L "$SOCKET" kill-server 2>/dev/null
-  rm -rf "$RUN/state"
+  tmux -L "$SOCKET" kill-server 2>/dev/null || :
+  rm -r "$RUN/state" 2>/dev/null || :
   mkdir -p "$RUN/state/agent-sesh"
   # Fixed pane content: each pane cats a fixture file, then sleeps. The output
   # stays in the pane, so both binaries capture the same preview, and the sleep
@@ -141,7 +182,7 @@ drive() {
   # Each binary sanitizes and rewrites the registry, so reseed before every
   # drive or the second binary reads a file the first one pruned.
   seed_registry
-  tmux -L "$SOCKET" kill-window -t "g-$case_name" 2>/dev/null || :
+  tmux -L "$SOCKET" kill-window -t "gold:g-$case_name" 2>/dev/null || :
   tmux -L "$SOCKET" new-window -t gold: -n "g-$case_name" "$bin"
   tmux -L "$SOCKET" resize-window -t "$w" -x "${case_name%x*}" -y "${case_name#*x}"
   wait_for_frame
@@ -166,14 +207,41 @@ wait_for_frame() {
 }
 
 section fixture
-seed
-pass "toy server seeded"
-mkdir -p "$RUN/out"
+
+# run_case <case> — seeds the toy server and drives both binaries under a
+# watchdog. The subshell marks its own completion; a missing mark means the
+# watchdog fired. Seeding per case also rebuilds the server the watchdog
+# killed, so one hung case cannot poison the rest.
+run_case() {
+  case_name=$1
+  mark=$RUN/$case_name.done
+  rm -f "$mark"
+  (
+    seed
+    drive "$GO_BIN" "$case_name" go
+    drive "$RUST_BIN" "$case_name" rust
+    : >"$mark"
+  ) &
+  pid=$!
+  (
+    sleep "$CASE_TIMEOUT"
+    kill -9 "$pid" 2>/dev/null || :
+    tmux -L "$SOCKET" kill-server 2>/dev/null || :
+  ) &
+  watchdog=$!
+  wait "$pid" 2>/dev/null || :
+  kill "$watchdog" 2>/dev/null || :
+  wait "$watchdog" 2>/dev/null || :
+  [ -f "$mark" ]
+}
 
 for case_name in $CASES; do
   section "$case_name"
-  drive "$GO_BIN" "$case_name" go
-  drive "$RUST_BIN" "$case_name" rust
+  if ! run_case "$case_name"; then
+    fail "$case_name timed out after ${CASE_TIMEOUT}s"
+    continue
+  fi
+  pass "$case_name driven"
   for phase in idle query scroll; do
     plain "$RUN/$case_name.go.$phase.raw" "$RUN/$case_name.go.$phase.txt"
     plain "$RUN/$case_name.rust.$phase.raw" "$RUN/$case_name.rust.$phase.txt"
@@ -203,7 +271,6 @@ for case_name in $CASES; do
   fi
 done
 
-[ "$KEEP" = 1 ] || tmux -L "$SOCKET" kill-server 2>/dev/null
 
 section summary
 say "$FAILED failure(s)"
