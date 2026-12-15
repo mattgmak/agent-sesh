@@ -1,0 +1,302 @@
+[38;5;250mpane line 000[0m [1;32mok[0m	picker	0.0s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m3.003[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m4 files changed, 28 insertions(+)[0m
+[38;5;250mpane line 005[0m [1;32mok[0m	picker	0.5s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m8.008[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m9 files changed, 63 insertions(+)[0m
+[38;5;250mpane line 010[0m [1;32mok[0m	picker	0.1s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m13.013[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m14 files changed, 98 insertions(+)[0m
+[38;5;250mpane line 015[0m [1;32mok[0m	picker	0.6s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m18.018[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m19 files changed, 133 insertions(+)[0m
+[38;5;250mpane line 020[0m [1;32mok[0m	picker	0.2s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m23.023[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m24 files changed, 168 insertions(+)[0m
+[38;5;250mpane line 025[0m [1;32mok[0m	picker	0.7s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m28.028[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m29 files changed, 203 insertions(+)[0m
+[38;5;250mpane line 030[0m [1;32mok[0m	picker	0.3s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m33.033[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m34 files changed, 238 insertions(+)[0m
+[38;5;250mpane line 035[0m [1;32mok[0m	picker	0.8s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m38.038[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m39 files changed, 273 insertions(+)[0m
+[38;5;250mpane line 040[0m [1;32mok[0m	picker	0.4s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m43.043[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m4 files changed, 308 insertions(+)[0m
+[38;5;250mpane line 045[0m [1;32mok[0m	picker	0.0s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m48.048[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m9 files changed, 343 insertions(+)[0m
+[38;5;250mpane line 050[0m [1;32mok[0m	picker	0.5s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m53.053[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m14 files changed, 378 insertions(+)[0m
+[38;5;250mpane line 055[0m [1;32mok[0m	picker	0.1s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m58.058[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m19 files changed, 413 insertions(+)[0m
+[38;5;250mpane line 060[0m [1;32mok[0m	picker	0.6s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m63.063[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m24 files changed, 448 insertions(+)[0m
+[38;5;250mpane line 065[0m [1;32mok[0m	picker	0.2s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m68.068[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m29 files changed, 483 insertions(+)[0m
+[38;5;250mpane line 070[0m [1;32mok[0m	picker	0.7s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m73.073[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m34 files changed, 518 insertions(+)[0m
+[38;5;250mpane line 075[0m [1;32mok[0m	picker	0.3s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m78.078[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m39 files changed, 553 insertions(+)[0m
+[38;5;250mpane line 080[0m [1;32mok[0m	picker	0.8s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m83.083[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m4 files changed, 588 insertions(+)[0m
+[38;5;250mpane line 085[0m [1;32mok[0m	picker	0.4s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m88.088[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m9 files changed, 623 insertions(+)[0m
+[38;5;250mpane line 090[0m [1;32mok[0m	picker	0.0s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m93.093[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m14 files changed, 658 insertions(+)[0m
+[38;5;250mpane line 095[0m [1;32mok[0m	picker	0.5s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m98.098[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m19 files changed, 693 insertions(+)[0m
+[38;5;250mpane line 100[0m [1;32mok[0m	picker	0.1s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m103.103[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m24 files changed, 728 insertions(+)[0m
+[38;5;250mpane line 105[0m [1;32mok[0m	picker	0.6s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m108.108[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m29 files changed, 763 insertions(+)[0m
+[38;5;250mpane line 110[0m [1;32mok[0m	picker	0.2s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m113.113[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m34 files changed, 798 insertions(+)[0m
+[38;5;250mpane line 115[0m [1;32mok[0m	picker	0.7s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m118.118[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m39 files changed, 833 insertions(+)[0m
+[38;5;250mpane line 120[0m [1;32mok[0m	picker	0.3s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m123.123[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m4 files changed, 868 insertions(+)[0m
+[38;5;250mpane line 125[0m [1;32mok[0m	picker	0.8s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m128.128[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m9 files changed, 903 insertions(+)[0m
+[38;5;250mpane line 130[0m [1;32mok[0m	picker	0.4s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m133.133[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m14 files changed, 938 insertions(+)[0m
+[38;5;250mpane line 135[0m [1;32mok[0m	picker	0.0s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m138.138[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m19 files changed, 973 insertions(+)[0m
+[38;5;250mpane line 140[0m [1;32mok[0m	picker	0.5s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m143.143[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m24 files changed, 1008 insertions(+)[0m
+[38;5;250mpane line 145[0m [1;32mok[0m	picker	0.1s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m148.148[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m29 files changed, 1043 insertions(+)[0m
+[38;5;250mpane line 150[0m [1;32mok[0m	picker	0.6s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m153.153[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m34 files changed, 1078 insertions(+)[0m
+[38;5;250mpane line 155[0m [1;32mok[0m	picker	0.2s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m158.158[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m39 files changed, 1113 insertions(+)[0m
+[38;5;250mpane line 160[0m [1;32mok[0m	picker	0.7s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m163.163[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m4 files changed, 1148 insertions(+)[0m
+[38;5;250mpane line 165[0m [1;32mok[0m	picker	0.3s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m168.168[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m9 files changed, 1183 insertions(+)[0m
+[38;5;250mpane line 170[0m [1;32mok[0m	picker	0.8s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m173.173[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m14 files changed, 1218 insertions(+)[0m
+[38;5;250mpane line 175[0m [1;32mok[0m	picker	0.4s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m178.178[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m19 files changed, 1253 insertions(+)[0m
+[38;5;250mpane line 180[0m [1;32mok[0m	picker	0.0s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m183.183[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m24 files changed, 1288 insertions(+)[0m
+[38;5;250mpane line 185[0m [1;32mok[0m	picker	0.5s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m188.188[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m29 files changed, 1323 insertions(+)[0m
+[38;5;250mpane line 190[0m [1;32mok[0m	picker	0.1s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m193.193[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m34 files changed, 1358 insertions(+)[0m
+[38;5;250mpane line 195[0m [1;32mok[0m	picker	0.6s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m198.198[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m39 files changed, 1393 insertions(+)[0m
+[38;5;250mpane line 200[0m [1;32mok[0m	picker	0.2s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m203.203[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m4 files changed, 1428 insertions(+)[0m
+[38;5;250mpane line 205[0m [1;32mok[0m	picker	0.7s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m208.208[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m9 files changed, 1463 insertions(+)[0m
+[38;5;250mpane line 210[0m [1;32mok[0m	picker	0.3s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m213.213[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m14 files changed, 1498 insertions(+)[0m
+[38;5;250mpane line 215[0m [1;32mok[0m	picker	0.8s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m218.218[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m19 files changed, 1533 insertions(+)[0m
+[38;5;250mpane line 220[0m [1;32mok[0m	picker	0.4s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m223.223[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m24 files changed, 1568 insertions(+)[0m
+[38;5;250mpane line 225[0m [1;32mok[0m	picker	0.0s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m228.228[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m29 files changed, 1603 insertions(+)[0m
+[38;5;250mpane line 230[0m [1;32mok[0m	picker	0.5s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m233.233[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m34 files changed, 1638 insertions(+)[0m
+[38;5;250mpane line 235[0m [1;32mok[0m	picker	0.1s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m238.238[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m39 files changed, 1673 insertions(+)[0m
+[38;5;250mpane line 240[0m [1;32mok[0m	picker	0.6s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m243.243[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m4 files changed, 1708 insertions(+)[0m
+[38;5;250mpane line 245[0m [1;32mok[0m	picker	0.2s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m248.248[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m9 files changed, 1743 insertions(+)[0m
+[38;5;250mpane line 250[0m [1;32mok[0m	picker	0.7s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m253.253[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m14 files changed, 1778 insertions(+)[0m
+[38;5;250mpane line 255[0m [1;32mok[0m	picker	0.3s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m258.258[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m19 files changed, 1813 insertions(+)[0m
+[38;5;250mpane line 260[0m [1;32mok[0m	picker	0.8s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m263.263[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m24 files changed, 1848 insertions(+)[0m
+[38;5;250mpane line 265[0m [1;32mok[0m	picker	0.4s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m268.268[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m29 files changed, 1883 insertions(+)[0m
+[38;5;250mpane line 270[0m [1;32mok[0m	picker	0.0s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m273.273[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m34 files changed, 1918 insertions(+)[0m
+[38;5;250mpane line 275[0m [1;32mok[0m	picker	0.5s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m278.278[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m39 files changed, 1953 insertions(+)[0m
+[38;5;250mpane line 280[0m [1;32mok[0m	picker	0.1s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m283.283[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m4 files changed, 1988 insertions(+)[0m
+[38;5;250mpane line 285[0m [1;32mok[0m	picker	0.6s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m288.288[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m9 files changed, 2023 insertions(+)[0m
+[38;5;250mpane line 290[0m [1;32mok[0m	picker	0.2s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m293.293[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m14 files changed, 2058 insertions(+)[0m
+[38;5;250mpane line 295[0m [1;32mok[0m	picker	0.7s
+[38;5;81m➜ ünïcøünïcøünïcøünïcøünïcøünïcø[0m [38;5;244m(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)[0m
+[38;5;203m✗ tool_call[0m Shell: go test ./internal/picker -run TestRender [7mrev[0m
+[48;5;236m  ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  [0m[3m298.298[23m
+[38;5;244m  ⎇ feat/fuzzy-highlight[0m [38;5;250m19 files changed, 2093 insertions(+)[0m
+
+
