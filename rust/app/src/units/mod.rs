@@ -4,11 +4,13 @@ use std::process::ExitCode;
 
 use clap::ArgMatches;
 
-mod version;
-mod notify;
-mod debug;
+use crate::cli;
+
 mod counts;
+mod debug;
+mod notify;
 mod picker;
+mod version;
 
 /// `RUST_ANYTHING_UNIT_<NAME>=original` sends that unit back to the original.
 fn sent_to_original(unit: &str) -> bool {
@@ -22,6 +24,11 @@ pub fn dispatch(command: &str, matches: &ArgMatches) -> Option<ExitCode> {
         "debug" if !sent_to_original("DEBUG") => Some(debug::run(command, matches)),
         "counts" if !sent_to_original("COUNTS") => Some(counts::run(command, matches)),
         "preview" | "list" if !sent_to_original("PICKER") => Some(picker::run(command, matches)),
+        // The interactive picker is the Rust default. `agent-sesh pick` and the
+        // no-subcommand case both reach it; `RUST_ANYTHING_UNIT_PICKER=original`
+        // still sends them to the Go binary.
+        cli::PICK if !sent_to_original("PICKER") => Some(picker::run(cli::ROOT, matches)),
+        cli::ROOT if !sent_to_original("PICKER") => Some(picker::run(cli::ROOT, matches)),
         _ => None,
     }
 }

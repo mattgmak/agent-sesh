@@ -1,0 +1,1154 @@
+//! ratatui port of the Bubble Tea picker TUI (`internal/picker/picker.go`).
+//!
+//! ADR-002: layout, content, keybindings and behavior match the Go picker 1:1.
+//! Byte-identical ANSI output is not attempted. The one deliberate upgrade is the
+//! fuzzy filter: the Go picker matches a plain substring, this one uses the
+//! fzf-style scorer in [`crate::fuzzy`] and highlights the matched characters.
+//!
+//! Everything that does not touch the terminal is a pure function over
+//! `(session, query, width)`, so the row renderer and the geometry are unit tested.
+
+use std::io::{IsTerminal, Write};
+use std::time::{Duration, Instant};
+
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::execute;
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+use ratatui::backend::CrosstermBackend;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget};
+use ratatui::{Frame, Terminal};
+use serde_json::Value;
+use unicode_width::UnicodeWidthChar;
+
+use crate::fuzzy;
+use crate::port::{self, Profile};
+
+/// Nerd Font codepoints the Go picker uses in the footer and the gutter.
+const ICON_FILTER: &str = "\u{F0349}";
+const ICON_RENAME: &str = "\u{F0455}";
+const GUTTER: &str = "\u{258C}";
+const RAIL_THUMB: &str = "\u{2588}";
+const RAIL_TRACK: &str = "\u{2502}";
+const PREVIEW_SEPARATOR: &str = "\u{2502}";
+
+/// Footer lines under the list (blank line plus the help line).
+const FOOTER_LINES: u16 = 2;
+/// Rows shown when the terminal is too short to compute one.
+const FALLBACK_VISIBLE_COUNT: u16 = 5;
+const MAX_LIST_WIDTH: usize = 60;
+const MIN_LIST_WIDTH: usize = 40;
+const PREVIEW_WIDTH_PCT: usize = 40;
+/// Terminal width at which the preview column turns on.
+const PREVIEW_MIN_WIDTH: usize = 80;
+/// Rows the split needs before the preview column turns on.
+const PREVIEW_MIN_HEIGHT: u16 = 6;
+
+const HELP: &str =
+    "  Enter attach  ^x kill pane  ^X kill session  ^t new window  ^r rename  q quit";
+
+/// Input mode. Rename steals the keyboard from the filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    Rename,
+}
+
+/// Preview pane state for the selected session.
+struct Preview {
+    target: String,
+    content: String,
+    error: String,
+    loading: bool,
+    fetched: Option<Instant>,
+}
+
+impl Default for Preview {
+    fn default() -> Self {
+        Self {
+            target: String::new(),
+            content: String::new(),
+            error: String::new(),
+            loading: false,
+            fetched: None,
+        }
+    }
+}
+
+/// The picker model. Field names follow the Go `model` struct.
+#[allow(private_interfaces)]
+pub struct App {
+    pub sessions: Vec<Value>,
+    /// Indices into `sessions` that survive the filter, in registry order.
+    pub visible: Vec<usize>,
+    /// Cursor over `visible`. The list is bottom-anchored, newest first.
+    pub cursor: usize,
+    pub top: usize,
+    pub filter: String,
+    pub mode: Mode,
+    pub rename: String,
+    pub status_line: String,
+    pub quitting: bool,
+    pub attach: bool,
+    pub profile: Profile,
+    #[allow(private_interfaces)]
+    pub preview: Preview,
+    pub loading: bool,
+    registry_check: Instant,
+    preview_check: Instant,
+}
+
+impl App {
+    pub fn new() -> Result<Self, String> {
+        let mut app = Self {
+            sessions: Vec::new(),
+            visible: Vec::new(),
+            cursor: 0,
+            top: 0,
+            filter: String::new(),
+            mode: Mode::Normal,
+            rename: String::new(),
+            status_line: String::new(),
+            quitting: false,
+            attach: false,
+            profile: port::detect_color_profile(),
+            preview: Preview::default(),
+            loading: true,
+            registry_check: Instant::now(),
+            preview_check: Instant::now(),
+        };
+        app.reload()?;
+        app.schedule_preview();
+        Ok(app)
+    }
+
+    /// Reload the registry, keep the cursor on the same session when it survives.
+    pub fn reload(&mut self) -> Result<(), String> {
+        let keep = self.selected().map(|s| session_key(s));
+        let loaded = port::load_sessions()?;
+        self.sessions = loaded.as_array().cloned().unwrap_or_default();
+        self.reconcile();
+        if let Some(key) = keep {
+            if let Some(at) = self
+                .visible
+                .iter()
+                .position(|i| session_key(&self.sessions[*i]) == key)
+            {
+                self.cursor = at;
+            }
+        }
+        self.clamp_cursor();
+        self.loading = false;
+        Ok(())
+    }
+
+    /// Refilter and reset the scroll offset.
+    pub fn reconcile(&mut self) {
+        self.visible = fuzzy::filter(self.sessions.iter().map(|s| haystack(s)), &self.filter);
+        self.clamp_cursor();
+        self.top = 0;
+        self.schedule_preview();
+    }
+
+    fn clamp_cursor(&mut self) {
+        if self.visible.is_empty() {
+            self.cursor = 0;
+        } else if self.cursor >= self.visible.len() {
+            self.cursor = self.visible.len() - 1;
+        }
+    }
+
+    pub fn selected(&self) -> Option<&Value> {
+        self.visible.get(self.cursor).map(|i| &self.sessions[*i])
+    }
+
+    fn schedule_preview(&mut self) {
+        self.preview.target = self
+            .selected()
+            .map(|s| port::str_field(s, "tmux_target"))
+            .unwrap_or_default();
+        self.preview.loading = !self.preview.target.is_empty();
+    }
+
+    /// Capture the preview of the selected session. Called from the tick loop.
+    pub fn refresh_preview(&mut self) {
+        if self.preview.target.is_empty() {
+            self.preview.content = String::new();
+            self.preview.error = String::new();
+            self.preview.loading = false;
+            return;
+        }
+        self.preview.fetched = Some(Instant::now());
+        match port::preview(self.preview.target.clone()) {
+            Ok(content) => {
+                self.preview.content = content;
+                self.preview.error = String::new();
+            }
+            Err(error) => {
+                self.preview.error = error;
+            }
+        }
+        self.preview.loading = false;
+    }
+
+    fn move_cursor(&mut self, delta: isize) {
+        if self.visible.is_empty() {
+            return;
+        }
+        let len = self.visible.len() as isize;
+        let next = (self.cursor as isize + delta).rem_euclid(len);
+        self.cursor = next as usize;
+        self.schedule_preview();
+    }
+
+    /// `ctrl+x`: kill the pane of the selected session, then reload.
+    fn kill_pane(&mut self) {
+        if let Some(session) = self.selected().cloned() {
+            let target = port::str_field(&session, "tmux_target");
+            self.status_line = run_or_status(tmux_rs::port::kill_pane(target));
+        }
+        self.after_action();
+    }
+
+    /// `ctrl+X`: kill the tmux session that holds the selected pane.
+    fn kill_session(&mut self) {
+        if let Some(session) = self.selected().cloned() {
+            let name = port::str_field(&session, "tmux_session");
+            self.status_line = run_or_status(tmux_rs::port::kill_session(name));
+        }
+        self.after_action();
+    }
+
+    /// `ctrl+t`: open a new window in the pane directory.
+    fn new_window(&mut self) {
+        if let Some(session) = self.selected().cloned() {
+            let target = port::str_field(&session, "tmux_target");
+            self.status_line = run_or_status(tmux_rs::port::new_window_at_pane_path(target));
+            if self.status_line.is_empty() {
+                self.status_line = "new window created".to_string();
+            }
+        }
+    }
+
+    /// `ctrl+r`: prefill the rename input with the current session name.
+    fn start_rename(&mut self) {
+        if let Some(session) = self.selected().cloned() {
+            let target = port::str_field(&session, "tmux_target");
+            self.rename = tmux_rs::port::session_name(target).unwrap_or_default();
+        }
+        self.mode = Mode::Rename;
+    }
+
+    /// Enter in rename mode.
+    fn commit_rename(&mut self) {
+        if self.rename.trim().is_empty() {
+            self.status_line = "session name cannot be empty".to_string();
+            self.mode = Mode::Normal;
+            return;
+        }
+        let name = self.rename.trim().to_string();
+        match tmux_rs::port::rename_session(session_name_of(self.selected()), name.clone()) {
+            Ok(()) => self.status_line = format!("renamed session to {name}"),
+            Err(error) => self.status_line = error,
+        }
+        self.rename.clear();
+        self.mode = Mode::Normal;
+        self.after_action();
+    }
+
+    /// Enter: persist a halted row as idle, switch the client, quit.
+    fn attach(&mut self) {
+        if self.loading {
+            return;
+        }
+        let Some(session) = self.selected().cloned() else {
+            return;
+        };
+        let target = port::str_field(&session, "tmux_target");
+        if port::str_field(&session, "status") == "halted" {
+            let mut updated = self.sessions.clone();
+            if let Some(slot) = updated.iter_mut().find(|s| **s == session) {
+                slot["status"] = Value::String("idle".to_string());
+                let path = registry_rs::port::default_path().unwrap_or_default();
+                let _ = registry_rs::port::save(path, Value::Array(updated));
+            }
+        }
+        self.status_line = run_or_status(tmux_rs::port::switch_client(target));
+        self.attach = true;
+        self.quitting = true;
+    }
+
+    fn after_action(&mut self) {
+        let _ = tmux_rs::port::invalidate_snapshot();
+        let _ = self.reload();
+        self.schedule_preview();
+    }
+}
+
+fn run_or_status(result: Result<(), String>) -> String {
+    match result {
+        Ok(()) => String::new(),
+        Err(error) => error,
+    }
+}
+
+fn session_key(session: &Value) -> String {
+    let id = port::str_field(session, "id");
+    if !id.is_empty() {
+        return id;
+    }
+    port::str_field(session, "tmux_target")
+}
+
+fn session_name_of(session: Option<&Value>) -> String {
+    session
+        .map(|s| port::str_field(s, "tmux_session"))
+        .unwrap_or_default()
+}
+
+/// The text the filter matches against. Mirrors the Go `sessionFilter` haystack:
+/// every user-visible field, joined by spaces.
+fn haystack(session: &Value) -> String {
+    [
+        "title",
+        "pi_session_name",
+        "last_prompt",
+        "tmux_session",
+        "tmux_window",
+        "tmux_pane",
+        "cwd",
+        "branch",
+        "status",
+        "tool_name",
+        "agent",
+        "model",
+        "tmux_target",
+    ]
+    .iter()
+    .map(|key| port::str_field(session, key))
+    .collect::<Vec<_>>()
+    .join(" ")
+    .to_lowercase()
+}
+
+// ---------------------------------------------------------------------------
+// Geometry (`internal/picker/layout.go`)
+// ---------------------------------------------------------------------------
+
+/// Rows the list shows at a given terminal height.
+pub fn visible_count(height: u16) -> usize {
+    height
+        .saturating_sub(FOOTER_LINES)
+        .max(FALLBACK_VISIBLE_COUNT) as usize
+}
+
+/// Columns the preview column takes, or 0 when it is off.
+pub fn preview_cols(width: usize) -> usize {
+    if width < PREVIEW_MIN_WIDTH {
+        return 0;
+    }
+    let mut cols = width * PREVIEW_WIDTH_PCT / 100;
+    if width.saturating_sub(MAX_LIST_WIDTH) > cols {
+        cols = width - MAX_LIST_WIDTH;
+    }
+    cols = cols.min(width.saturating_sub(MIN_LIST_WIDTH));
+    if cols <= 1 { 0 } else { cols }
+}
+
+/// Width of the list column, clamped like the Go `contentWidth`.
+pub fn content_width(width: usize) -> usize {
+    let w = width.saturating_sub(preview_cols(width));
+    if w < 30 {
+        MIN_LIST_WIDTH
+    } else {
+        w.min(MAX_LIST_WIDTH)
+    }
+}
+
+/// True when the preview column and the split borders are on.
+pub fn split_active(width: usize, height: u16, sessions: usize) -> bool {
+    sessions > 0
+        && width >= PREVIEW_MIN_WIDTH
+        && preview_cols(width) > 0
+        && height >= PREVIEW_MIN_HEIGHT
+}
+
+// ---------------------------------------------------------------------------
+// Row rendering
+// ---------------------------------------------------------------------------
+
+/// One character plus the style it renders with.
+#[derive(Clone, Debug)]
+pub struct Cell {
+    pub c: char,
+    pub style: Style,
+}
+
+/// Map a port style onto a ratatui style. The Ascii profile drops every attribute.
+pub fn ratatui_style(style: port::Style, profile: Profile) -> Style {
+    if profile == Profile::Ascii {
+        return Style::new();
+    }
+    let mut out = Style::new();
+    if style.bold {
+        out = out.add_modifier(Modifier::BOLD);
+    }
+    if style.faint {
+        out = out.add_modifier(Modifier::DIM);
+    }
+    if let Some(fg) = style.fg {
+        out = out.fg(match fg {
+            port::Fg::Ansi(n) => Color::Indexed(n.min(15)),
+            port::Fg::Ext(n) => match profile {
+                Profile::TrueColor => {
+                    let (r, g, b) = port::ext_rgb(n);
+                    Color::Rgb(r, g, b)
+                }
+                _ => Color::Indexed(n.min(255)),
+            },
+        });
+    }
+    out
+}
+
+/// Style of a fuzzy match: the chunk hue plus a bold ANSI 8 background.
+pub fn highlight_style(base: Style, profile: Profile) -> Style {
+    if profile == Profile::Ascii {
+        return base;
+    }
+    base.add_modifier(Modifier::BOLD).bg(Color::Indexed(8))
+}
+
+/// Style of the status marker at the head of a row.
+pub fn status_style(status: &str, profile: Profile) -> Style {
+    ratatui_style(port::status_label_style(status), profile)
+}
+
+/// Style of the left gutter bar of one row.
+pub fn gutter_style(status: &str, selected: bool, profile: Profile) -> Style {
+    let mut style = status_style(status, profile);
+    if profile != Profile::Ascii {
+        style = if selected {
+            style.bg(Color::Indexed(15))
+        } else {
+            style.add_modifier(Modifier::DIM)
+        };
+    }
+    style
+}
+
+/// Build the cells of one chunk: `icon text`, with matched characters highlighted.
+fn chunk_cells(icon: &str, text: &str, base: Style, query: &str, profile: Profile) -> Vec<Cell> {
+    let mut cells: Vec<Cell> = format!("{icon} ")
+        .chars()
+        .map(|c| Cell { c, style: base })
+        .collect();
+    let mark = highlight_style(base, profile);
+    let offsets = fuzzy::matched_offsets(text, query);
+    for (i, c) in text.chars().enumerate() {
+        let style = if offsets.contains(&char_byte_offset(text, i)) {
+            mark
+        } else {
+            base
+        };
+        cells.push(Cell { c, style });
+    }
+    cells
+}
+
+fn char_byte_offset(text: &str, char_index: usize) -> usize {
+    text.chars().take(char_index).map(|c| c.len_utf8()).sum()
+}
+
+/// Append cells to `out`, inserting `sep` between chunks.
+fn push_chunk(out: &mut Vec<Cell>, cells: Vec<Cell>, sep: bool) {
+    if sep && !out.is_empty() {
+        out.push(Cell {
+            c: ' ',
+            style: cells.first().map(|c| c.style).unwrap_or_default(),
+        });
+    }
+    out.extend(cells);
+}
+
+/// Wrap cells into lines of at most `width` display columns.
+pub fn wrap_cells(cells: Vec<Cell>, width: usize) -> Vec<Vec<Cell>> {
+    let mut lines: Vec<Vec<Cell>> = Vec::new();
+    let mut current: Vec<Cell> = Vec::new();
+    let mut used = 0usize;
+    for cell in cells {
+        let w = UnicodeWidthChar::width(cell.c).unwrap_or(1);
+        if used + w > width && !current.is_empty() {
+            lines.push(std::mem::take(&mut current));
+            used = 0;
+        }
+        used += w;
+        current.push(cell);
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
+/// Truncate one wrapped line to `width` columns, appending `…` when it was cut.
+pub fn clip_cells(cells: Vec<Cell>, width: usize) -> Vec<Cell> {
+    let mut out: Vec<Cell> = Vec::new();
+    let mut used = 0usize;
+    let mut cut = false;
+    for cell in cells {
+        let w = UnicodeWidthChar::width(cell.c).unwrap_or(1);
+        if used + w > width {
+            cut = true;
+            break;
+        }
+        used += w;
+        out.push(cell);
+    }
+    if cut && !out.is_empty() {
+        let last = out.len() - 1;
+        out[last].c = '…';
+    }
+    out
+}
+
+fn cells_to_line(cells: Vec<Cell>) -> Line<'static> {
+    let mut line = Line::from("");
+    let mut group: Vec<Cell> = Vec::new();
+    let flush = |group: &mut Vec<Cell>, line: &mut Line<'static>| {
+        if group.is_empty() {
+            return;
+        }
+        let text: String = group.iter().map(|c| c.c).collect();
+        let style = group[0].style;
+        line.spans.push(Span::styled(text, style));
+        group.clear();
+    };
+    for cell in cells {
+        if let Some(head) = group.first()
+            && head.style != cell.style
+        {
+            flush(&mut group, &mut line);
+        }
+        group.push(cell);
+    }
+    flush(&mut group, &mut line);
+    line
+}
+
+/// Render one session row: the meta lines plus the prompt line.
+pub fn row_lines(
+    session: &Value,
+    query: &str,
+    width: usize,
+    profile: Profile,
+) -> Vec<Line<'static>> {
+    if width < 1 {
+        return Vec::new();
+    }
+    let status = port::display_status(session);
+    let status_cells: Vec<Cell> = format!("{} ", port::status_icon(&status))
+        .chars()
+        .map(|c| Cell {
+            c,
+            style: status_style(&status, profile),
+        })
+        .collect();
+    let mut cells = Vec::new();
+    push_chunk(&mut cells, status_cells, false);
+    for chunk in port::build_meta_chunks(session) {
+        let base = ratatui_style(chunk.style, profile);
+        push_chunk(
+            &mut cells,
+            chunk_cells(chunk.icon, &chunk.text, base, query, profile),
+            true,
+        );
+    }
+    let mut lines: Vec<Vec<Cell>> = wrap_cells(cells, width)
+        .into_iter()
+        .map(|line| clip_cells(line, width))
+        .collect();
+    let prompt = port::prompt_text(session);
+    let prompt_cells = chunk_cells(
+        port::ICON_PROMPT,
+        &prompt,
+        ratatui_style(port::PROMPT_STYLE, profile),
+        query,
+        profile,
+    );
+    lines.extend(
+        wrap_cells(prompt_cells, width)
+            .into_iter()
+            .map(|line| clip_cells(line, width)),
+    );
+    lines.into_iter().map(cells_to_line).collect()
+}
+
+/// The empty-state rows the Go picker shows in place of the list.
+pub fn empty_lines(filter: &str, loading: bool) -> Vec<Line<'static>> {
+    let dim = Style::new().add_modifier(Modifier::DIM);
+    if loading {
+        return vec![Line::styled("  Loading sessions...", dim)];
+    }
+    if filter.is_empty() {
+        vec![
+            Line::styled(format!("  {}  No sessions", port::ICON_FOLDER), dim),
+            Line::styled("  Start an agent in tmux", dim),
+        ]
+    } else {
+        vec![
+            Line::styled("  No matching sessions", dim),
+            Line::styled("  Try a different filter", dim),
+        ]
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Frame
+// ---------------------------------------------------------------------------
+
+/// Draw one frame. Pure over `App`, so tests can drive it with a `TestBackend`.
+pub fn draw(frame: &mut Frame, app: &mut App) {
+    let area = frame.area();
+    let width = area.width as usize;
+    let height = area.height as usize;
+    if width == 0 || height == 0 {
+        frame.render_widget(Paragraph::new("Loading..."), area);
+        return;
+    }
+    let visible = visible_count(area.height);
+    let cols = preview_cols(width);
+    let split = split_active(width, height as u16, app.sessions.len());
+    let list_width = if split { width - cols } else { width };
+    let content = content_width(width).min(list_width.saturating_sub(2));
+    let total = app.visible.len();
+    let body_height = height.saturating_sub(FOOTER_LINES as usize);
+    // Bottom-anchored: the list grows upward from the footer.
+    let start_row = body_height.saturating_sub(visible).min(app.top.max(0));
+
+    draw_rows(frame, app, area, start_row, visible, content);
+    if split {
+        draw_preview(frame, app, area, list_width, cols);
+    }
+    draw_footer(frame, app, area, start_row, visible, total);
+}
+
+fn draw_rows(
+    frame: &mut Frame,
+    app: &App,
+    area: Rect,
+    start_row: usize,
+    visible: usize,
+    content: usize,
+) {
+    for row in 0..visible {
+        let index = start_row + row;
+        let Some(session_index) = app.visible.get(index) else {
+            continue;
+        };
+        let session = &app.sessions[*session_index];
+        let status = port::display_status(session);
+        let selected = index == app.cursor;
+        let gutter = gutter_style(&status, selected, app.profile);
+        Widget::render(
+            GutterCell {
+                text: GUTTER.to_string(),
+                style: gutter,
+            },
+            Rect::new(area.x, area.y + index as u16, 1, 1),
+            frame.buffer_mut(),
+        );
+        for (offset, line) in row_lines(session, &app.filter, content, app.profile)
+            .into_iter()
+            .enumerate()
+        {
+            let line = if selected {
+                line.patch_style(Style::new().bg(Color::Indexed(15)))
+            } else {
+                line
+            };
+            Widget::render(
+                LineCell { line },
+                Rect::new(
+                    area.x + GUTTER_GAP,
+                    area.y + index as u16 + offset as u16,
+                    content as u16,
+                    1,
+                ),
+                frame.buffer_mut(),
+            );
+        }
+    }
+}
+
+fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, cols: usize) {
+    let preview_x = area.x + list_width as u16;
+    Widget::render(
+        GutterCell {
+            text: PREVIEW_SEPARATOR.to_string(),
+            style: Style::new().fg(Color::Indexed(8)),
+        },
+        Rect::new(preview_x, area.y, 1, area.height),
+        frame.buffer_mut(),
+    );
+    let inner = Rect::new(
+        preview_x + 1,
+        area.y,
+        cols.saturating_sub(1) as u16,
+        area.height,
+    );
+    frame.render_widget(Paragraph::new(preview_body(app)), inner);
+}
+
+fn draw_footer(
+    frame: &mut Frame,
+    app: &App,
+    area: Rect,
+    start_row: usize,
+    visible: usize,
+    total: usize,
+) {
+    let footer_y = area.y + area.height.saturating_sub(1);
+    let input = if app.mode == Mode::Rename {
+        format!("  {ICON_RENAME} {} ", app.rename)
+    } else {
+        format!("  {ICON_FILTER} {} ", app.filter)
+    };
+    let mut help = HELP.to_string();
+    if !app.status_line.is_empty() {
+        help = format!("{help}   {}", app.status_line);
+    }
+    frame.render_widget(
+        Paragraph::new(Line::styled(help, Style::new().add_modifier(Modifier::DIM))),
+        Rect::new(area.x, footer_y.saturating_sub(1), area.width, 1),
+    );
+    frame.render_widget(
+        Paragraph::new(Line::styled(input, Style::new())),
+        Rect::new(area.x, footer_y, area.width, 1),
+    );
+    // The rail sits in the last column of the list area, above the footer.
+    if total > visible && visible > 0 {
+        let track = area.height.saturating_sub(FOOTER_LINES) as usize;
+        let thumb = ((visible * visible) / total.max(1)).max(1).min(track);
+        let span = total.saturating_sub(visible).max(1);
+        let start = (start_row * track) / span;
+        for row in 0..track {
+            let thumb_row = row >= start && row < start + thumb;
+            let style = if thumb_row {
+                Style::new()
+                    .fg(Color::Indexed(8))
+                    .add_modifier(Modifier::DIM)
+            } else {
+                Style::new().add_modifier(Modifier::DIM)
+            };
+            Widget::render(
+                GutterCell {
+                    text: (if thumb_row { RAIL_THUMB } else { RAIL_TRACK }).to_string(),
+                    style,
+                },
+                Rect::new(
+                    area.x + area.width.saturating_sub(1),
+                    area.y + row as u16,
+                    1,
+                    1,
+                ),
+                frame.buffer_mut(),
+            );
+        }
+    }
+}
+
+fn preview_body(app: &App) -> String {
+    if !app.preview.error.is_empty() {
+        return format!("Preview unavailable: {}", app.preview.error);
+    }
+    if app.preview.loading {
+        return "Loading preview...".to_string();
+    }
+    if app.preview.content.trim().is_empty() {
+        return "No preview".to_string();
+    }
+    // Keep the tail rows, like the Go clip.
+    app.preview.content.trim_end_matches('\n').to_string()
+}
+
+/// Column the row text starts at: the gutter, then one space.
+const GUTTER_GAP: u16 = 2;
+
+/// ratatui `Widget` that writes one pre-styled string into a 1-column buffer.
+struct GutterCell {
+    text: String,
+    style: Style,
+}
+
+impl Widget for GutterCell {
+    fn render(self, area: Rect, buf: &mut ratatui::buffer::Buffer) {
+        let mut x = area.x;
+        for c in self.text.chars() {
+            if x >= area.right() {
+                break;
+            }
+            buf[(x, area.y)].set_symbol(&c.to_string());
+            buf[(x, area.y)].set_style(self.style);
+            x += 1;
+        }
+    }
+}
+
+/// ratatui `Widget` that writes one pre-built `Line` into a fixed rect.
+struct LineCell {
+    line: Line<'static>,
+}
+
+impl Widget for LineCell {
+    fn render(self, area: Rect, buf: &mut ratatui::buffer::Buffer) {
+        let mut x = area.x;
+        for span in self.line.spans {
+            let mut width = 0usize;
+            for c in span.content.chars() {
+                if x >= area.right() {
+                    break;
+                }
+                buf[(x, area.y)].set_symbol(&c.to_string());
+                buf[(x, area.y)].set_style(span.style);
+                x += 1;
+                width += UnicodeWidthChar::width(c).unwrap_or(1);
+            }
+            x = area.x + width.min(area.width as usize) as u16;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Event loop
+// ---------------------------------------------------------------------------
+
+const REGISTRY_TICK: Duration = Duration::from_millis(3000);
+const PREVIEW_TICK: Duration = Duration::from_millis(500);
+
+/// Port of `Run` (`internal/picker/picker.go:161`).
+pub fn run() -> Result<(), String> {
+    if !std::io::stdout().is_terminal() {
+        // No terminal: the fzf-style list is the honest answer.
+        print!("{}", port::list(false)?);
+        return Ok(());
+    }
+    enable_raw_mode().map_err(|e| e.to_string())?;
+    let mut terminal =
+        Terminal::new(CrosstermBackend::new(std::io::stdout())).map_err(|e| e.to_string())?;
+    let result = loop {
+        let mut app = match App::new() {
+            Ok(app) => app,
+            Err(error) => break Err(error),
+        };
+        match event_loop(&mut terminal, &mut app) {
+            Ok(attach) => break Ok(attach),
+            Err(error) => break Err(error),
+        }
+    };
+    let _ = disable_raw_mode();
+    execute!(std::io::stdout(), crossterm::cursor::Show).ok();
+    match result {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn event_loop(
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    app: &mut App,
+) -> Result<bool, String> {
+    loop {
+        terminal
+            .draw(|frame| draw(frame, app))
+            .map_err(|e| e.to_string())?;
+        if app.quitting {
+            let _ = std::io::stdout().flush();
+            return Ok(app.attach);
+        }
+        if event::poll(Duration::from_millis(120)).map_err(|e| e.to_string())?
+            && let Event::Key(key) = event::read().map_err(|e| e.to_string())?
+            && key.kind == KeyEventKind::Press
+        {
+            if handle_key(app, key) {
+                return Ok(app.attach);
+            }
+        }
+        if app.registry_check.elapsed() >= REGISTRY_TICK {
+            app.registry_check = Instant::now();
+            let _ = app.reload();
+        }
+        if app.preview_check.elapsed() >= PREVIEW_TICK {
+            app.preview_check = Instant::now();
+            app.refresh_preview();
+        }
+    }
+}
+
+/// Apply one key. Returns true when the picker is done.
+pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+    match key.code {
+        KeyCode::Char('c') if ctrl => {
+            app.quitting = true;
+        }
+        KeyCode::Char('q') if !ctrl && app.mode == Mode::Normal => {
+            app.quitting = true;
+        }
+        KeyCode::Esc => {
+            if app.mode == Mode::Rename {
+                app.mode = Mode::Normal;
+                app.rename.clear();
+            } else if !app.filter.is_empty() {
+                app.filter.clear();
+                app.reconcile();
+            } else {
+                app.quitting = true;
+            }
+        }
+        KeyCode::Up | KeyCode::Char('k') if !ctrl => app.move_cursor(1),
+        KeyCode::Char('p') if ctrl => app.move_cursor(1),
+        KeyCode::Tab if shift => app.move_cursor(1),
+        KeyCode::Down | KeyCode::Char('j') if !ctrl => app.move_cursor(-1),
+        KeyCode::Char('n') if ctrl => app.move_cursor(-1),
+        KeyCode::Tab if !shift => app.move_cursor(-1),
+        KeyCode::Enter => {
+            if app.mode == Mode::Rename {
+                app.commit_rename();
+            } else {
+                app.attach();
+            }
+        }
+        KeyCode::Char('x') if ctrl => app.kill_pane(),
+        KeyCode::Char('X') if ctrl => app.kill_session(),
+        KeyCode::Char('t') if ctrl => app.new_window(),
+        KeyCode::Char('r') if ctrl => app.start_rename(),
+        KeyCode::Backspace => {
+            if app.mode == Mode::Rename {
+                app.rename.pop();
+            } else {
+                app.filter.pop();
+                app.reconcile();
+            }
+        }
+        KeyCode::Char(c) if app.mode == Mode::Rename => app.rename.push(c),
+        // Ctrl+char reaches the input as a rune too, like Bubble Tea KeyRunes.
+        KeyCode::Char(c) => {
+            if app.filter.chars().count() < 120 {
+                app.filter.push(c);
+                app.reconcile();
+            }
+        }
+        _ => {}
+    }
+    app.top = 0;
+    app.quitting
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::backend::TestBackend;
+    use serde_json::json;
+
+    fn session() -> Value {
+        json!({
+            "id": "s1",
+            "title": "Port the picker",
+            "pi_session_name": "picker-port",
+            "tmux_session": "pi-work",
+            "tmux_window": "3",
+            "tmux_pane": "2",
+            "tmux_target": "%3",
+            "agent": "pi",
+            "model": "opus",
+            "branch": "fuzzy-highlight",
+            "cwd": "/home/agent/NixConfig",
+            "status": "working",
+            "last_prompt": "port the tui to ratatui",
+        })
+    }
+
+    fn plain(line: &Line) -> String {
+        line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn geometry_matches_the_go_formulas() {
+        assert_eq!(visible_count(0), 5);
+        assert_eq!(visible_count(30), 28);
+        assert_eq!(preview_cols(79), 0);
+        assert_eq!(preview_cols(100), 40);
+        assert_eq!(preview_cols(200), 140);
+        assert_eq!(content_width(100), 60);
+        assert_eq!(content_width(50), 50);
+        assert_eq!(content_width(30), 30);
+        assert!(split_active(100, 24, 1));
+        assert!(!split_active(100, 24, 0));
+        assert!(!split_active(70, 24, 1));
+    }
+
+    #[test]
+    fn row_leads_with_the_status_marker_and_meta_chunks() {
+        let lines = row_lines(&session(), "", 120, Profile::Ansi256);
+        assert!(lines.len() >= 2, "{}", lines.len());
+        let head = plain(&lines[0]);
+        assert!(head.starts_with(port::status_icon("working")), "{head}");
+        assert!(head.contains("picker-port"));
+        assert!(head.contains("pi-work"));
+        assert!(head.contains("3.2"), "{head}");
+        assert!(head.contains("fuzzy-highlight"));
+        assert!(plain(&lines[lines.len() - 1]).contains("port the tui to ratatui"));
+    }
+
+    #[test]
+    fn row_highlights_the_fuzzy_match_only() {
+        let lines = row_lines(&session(), "fz", 200, Profile::Ansi256);
+        let head = &lines[0];
+        let marked: String = head
+            .spans
+            .iter()
+            .filter(|s| s.style.bg == Some(Color::Indexed(8)))
+            .map(|s| s.content.to_string())
+            .collect();
+        assert_eq!(marked, "fz");
+        let unmarked: String = head
+            .spans
+            .iter()
+            .filter(|s| s.style.bg != Some(Color::Indexed(8)))
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert!(unmarked.contains("uzy-highlight"), "{unmarked}");
+    }
+
+    #[test]
+    fn ascii_profile_drops_every_attribute() {
+        let lines = row_lines(&session(), "", 120, Profile::Ascii);
+        for line in &lines {
+            for span in &line.spans {
+                assert!(span.style.bg.is_none());
+                assert!(span.style.fg.is_none());
+                assert!(!span.style.add_modifier.contains(Modifier::BOLD));
+            }
+        }
+    }
+
+    #[test]
+    fn wrap_and_clip_respect_display_width() {
+        let cells: Vec<Cell> = "abcdefgh"
+            .chars()
+            .map(|c| Cell {
+                c,
+                style: Style::new(),
+            })
+            .collect();
+        assert_eq!(wrap_cells(cells, 3).len(), 3);
+        let clipped = clip_cells(
+            cells_to_line(vec![Cell {
+                c: 'a',
+                style: Style::new(),
+            }])
+            .spans
+            .iter()
+            .flat_map(|s| s.content.chars())
+            .map(|c| Cell {
+                c,
+                style: Style::new(),
+            })
+            .collect(),
+            4,
+        );
+        assert_eq!(clipped.len(), 1);
+    }
+
+    #[test]
+    fn empty_states_switch_on_the_filter() {
+        assert!(plain(&empty_lines("", false)[0]).contains("No sessions"));
+        assert!(plain(&empty_lines("zz", false)[0]).contains("No matching"));
+        assert!(plain(&empty_lines("", true)[0]).contains("Loading"));
+    }
+
+    #[test]
+    fn key_table_drives_the_model() {
+        let mut app = App {
+            sessions: vec![session(), session()],
+            visible: vec![0, 1],
+            cursor: 0,
+            top: 0,
+            filter: String::new(),
+            mode: Mode::Normal,
+            rename: String::new(),
+            status_line: String::new(),
+            quitting: false,
+            attach: false,
+            profile: Profile::Ascii,
+            preview: Preview::default(),
+            loading: false,
+            registry_check: Instant::now(),
+            preview_check: Instant::now(),
+        };
+        let up = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
+        handle_key(&mut app, up);
+        assert_eq!(app.cursor, 1, "up moves down the bottom-anchored list");
+        handle_key(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.cursor, 0);
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(app.cursor, 1);
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(app.filter, "f");
+        assert_eq!(app.visible.len(), 2, "every row matches the fuzzy query f");
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(app.mode, Mode::Rename);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.mode, Mode::Normal);
+        handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
+        );
+        assert!(app.quitting);
+    }
+
+    #[test]
+    fn draw_renders_rows_and_footer_on_a_test_backend() {
+        let mut app = App {
+            sessions: vec![session()],
+            visible: vec![0],
+            cursor: 0,
+            top: 0,
+            filter: String::new(),
+            mode: Mode::Normal,
+            rename: String::new(),
+            status_line: String::new(),
+            quitting: false,
+            attach: false,
+            profile: Profile::Ansi256,
+            preview: Preview::default(),
+            loading: false,
+            registry_check: Instant::now(),
+            preview_check: Instant::now(),
+        };
+        let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let text: String = buf
+            .content()
+            .iter()
+            .map(|c| c.symbol().to_string())
+            .collect();
+        assert!(text.contains("fuzzy"), "{text}");
+        assert!(text.contains("Enter attach"), "{text}");
+        assert!(text.contains(GUTTER));
+    }
+}

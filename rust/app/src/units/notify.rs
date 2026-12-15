@@ -24,9 +24,20 @@ fn parse_flags(argv: &[String]) -> Option<Vec<(String, String)>> {
         };
         let known = matches!(
             name.as_str(),
-            "--backend" | "-backend" | "--tty" | "-tty" | "--command" | "-command"
-                | "--event" | "-event" | "--session" | "-session" | "--title" | "-title"
-                | "--body" | "-body"
+            "--backend"
+                | "-backend"
+                | "--tty"
+                | "-tty"
+                | "--command"
+                | "-command"
+                | "--event"
+                | "-event"
+                | "--session"
+                | "-session"
+                | "--title"
+                | "-title"
+                | "--body"
+                | "-body"
         );
         if !known {
             return None;
@@ -80,8 +91,16 @@ fn go_quote(s: &str) -> String {
             }
             // Non-ASCII whitespace (except U+0020) and format characters are
             // not printable in Go's unicode.IsPrint, so %q escapes them.
-            '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200f}' | '\u{2028}' | '\u{2029}'
-            | '\u{202f}' | '\u{205f}' | '\u{2060}'..='\u{2064}' | '\u{3000}' | '\u{feff}' => {
+            '\u{00a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200f}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{3000}'
+            | '\u{feff}' => {
                 out.push_str(&format!("\\u{:04x}", c as u32));
             }
             c => out.push(c),
@@ -131,7 +150,12 @@ pub fn run(_command: &str, _matches: &ArgMatches) -> ExitCode {
             }
         };
         e["session_id"] = json!(session.get("id").and_then(Value::as_str).unwrap_or(""));
-        e["target"] = json!(session.get("tmux_target").and_then(Value::as_str).unwrap_or(""));
+        e["target"] = json!(
+            session
+                .get("tmux_target")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+        );
         e["agent"] = json!(session.get("agent").and_then(Value::as_str).unwrap_or(""));
         e["project"] = json!(session.get("cwd").and_then(Value::as_str).unwrap_or(""));
         e["branch"] = json!(session.get("branch").and_then(Value::as_str).unwrap_or(""));

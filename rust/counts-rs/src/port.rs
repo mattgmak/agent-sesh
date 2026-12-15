@@ -126,5 +126,8 @@ fn render_template(format: &str, data: &Value) -> Result<String, String> {
 fn is_simple_field(action: &str) -> bool {
     !action.is_empty()
         && action.chars().all(|c| c.is_ascii_alphanumeric())
-        && action.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && action
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
 }

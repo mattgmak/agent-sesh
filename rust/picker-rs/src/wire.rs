@@ -47,7 +47,11 @@ impl<'a> Reader<'a> {
     }
 
     fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
-        let end = self.at.checked_add(n).filter(|&e| e <= self.bytes.len()).ok_or(SHORT)?;
+        let end = self
+            .at
+            .checked_add(n)
+            .filter(|&e| e <= self.bytes.len())
+            .ok_or(SHORT)?;
         let out = &self.bytes[self.at..end];
         self.at = end;
         Ok(out)
@@ -90,11 +94,21 @@ impl<'a> Reader<'a> {
             .ok_or_else(|| "NullPointerException: null string".to_string())
     }
 
-    pub fn opt<T>(&mut self, item: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<Option<T>, String> {
-        if self.tag()? == 0 { Ok(None) } else { item(self).map(Some) }
+    pub fn opt<T>(
+        &mut self,
+        item: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<Option<T>, String> {
+        if self.tag()? == 0 {
+            Ok(None)
+        } else {
+            item(self).map(Some)
+        }
     }
 
-    pub fn required<T>(&mut self, item: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+    pub fn required<T>(
+        &mut self,
+        item: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
         self.opt(item)?
             .ok_or_else(|| "NullPointerException: null value".to_string())
     }
@@ -106,7 +120,12 @@ impl<'a> Reader<'a> {
         }
         let n = self.count()?;
         let bytes = self.take(n.checked_mul(2).ok_or(SHORT)?)?;
-        Ok(bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect())
+        Ok(bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b))
+            .collect())
     }
 
     /// A JS string; lone surrogates become U+FFFD, as napi's own conversion does.
@@ -115,17 +134,30 @@ impl<'a> Reader<'a> {
     }
 
     /// A JS optional value: 0 `undefined`, 1 a value, 2 `null`.
-    pub fn opt_js<T>(&mut self, item: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<Option<T>, String> {
-        if self.tag()? == 1 { item(self).map(Some) } else { Ok(None) }
+    pub fn opt_js<T>(
+        &mut self,
+        item: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<Option<T>, String> {
+        if self.tag()? == 1 {
+            item(self).map(Some)
+        } else {
+            Ok(None)
+        }
     }
 
-    pub fn required_js<T>(&mut self, item: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+    pub fn required_js<T>(
+        &mut self,
+        item: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
         self.opt_js(item)?
             .ok_or_else(|| "TypeError: expected a value, got undefined or null".to_string())
     }
 
     /// A string-keyed record (keys as JS strings).
-    pub fn map16<T>(&mut self, mut item: impl FnMut(&mut Self) -> Result<T, String>) -> Result<Vec<(String, T)>, String> {
+    pub fn map16<T>(
+        &mut self,
+        mut item: impl FnMut(&mut Self) -> Result<T, String>,
+    ) -> Result<Vec<(String, T)>, String> {
         if self.tag()? == 0 {
             return Ok(Vec::new());
         }
@@ -139,7 +171,10 @@ impl<'a> Reader<'a> {
     }
 
     /// A list; nil reads as empty.
-    pub fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Result<T, String>) -> Result<Vec<T>, String> {
+    pub fn list<T>(
+        &mut self,
+        mut item: impl FnMut(&mut Self) -> Result<T, String>,
+    ) -> Result<Vec<T>, String> {
         if self.tag()? == 0 {
             return Ok(Vec::new());
         }
@@ -152,7 +187,10 @@ impl<'a> Reader<'a> {
     }
 
     /// A map's entries; nil reads as empty.
-    pub fn map<T>(&mut self, mut item: impl FnMut(&mut Self) -> Result<T, String>) -> Result<Vec<(String, T)>, String> {
+    pub fn map<T>(
+        &mut self,
+        mut item: impl FnMut(&mut Self) -> Result<T, String>,
+    ) -> Result<Vec<(String, T)>, String> {
         if self.tag()? == 0 {
             return Ok(Vec::new());
         }
@@ -175,7 +213,8 @@ impl Writer {
     }
 
     pub fn count(&mut self, n: usize) {
-        self.0.extend_from_slice(&u32::try_from(n).unwrap_or(u32::MAX).to_le_bytes());
+        self.0
+            .extend_from_slice(&u32::try_from(n).unwrap_or(u32::MAX).to_le_bytes());
     }
 
     pub fn i64(&mut self, v: i64) {
@@ -289,7 +328,12 @@ pub fn read_value(r: &mut Reader, schema: &Schema) -> Result<Value, String> {
                 Value::Object(out)
             }
         }
-        Schema::Tuple(items) => Value::Array(items.iter().map(|s| read_value(r, s)).collect::<Result<_, _>>()?),
+        Schema::Tuple(items) => Value::Array(
+            items
+                .iter()
+                .map(|s| read_value(r, s))
+                .collect::<Result<_, _>>()?,
+        ),
         Schema::Num => js_number(r.f64()?),
         Schema::Str16 => js_string(r.units()?),
         Schema::OptJs(inner) => match r.tag()? {
@@ -333,7 +377,11 @@ pub fn read_value(r: &mut Reader, schema: &Schema) -> Result<Value, String> {
 
 /// A JS number as JSON, as the JSON bridge reads it: integers as integers, markers for the rest.
 fn js_number(x: f64) -> Value {
-    if x.is_finite() && !(x == 0.0 && x.is_sign_negative()) && x.fract() == 0.0 && x.abs() < 9_007_199_254_740_992.0 {
+    if x.is_finite()
+        && !(x == 0.0 && x.is_sign_negative())
+        && x.fract() == 0.0
+        && x.abs() < 9_007_199_254_740_992.0
+    {
         json!(x as i64)
     } else {
         float_value(x)
@@ -363,7 +411,12 @@ pub fn read_dyn(r: &mut Reader) -> Result<Value, String> {
     let units = |r: &mut Reader| -> Result<Vec<u16>, String> {
         let n = r.count()?;
         let bytes = r.take(n.checked_mul(2).ok_or(SHORT)?)?;
-        Ok(bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect())
+        Ok(bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b))
+            .collect())
     };
     Ok(match r.tag()? {
         0 => json!({"$undefined": true}),
@@ -394,7 +447,9 @@ pub fn read_dyn(r: &mut Reader) -> Result<Value, String> {
 }
 
 fn marker<'v>(v: &'v Value, key: &str) -> Option<&'v Value> {
-    v.as_object().filter(|o| o.len() == 1).and_then(|o| o.get(key))
+    v.as_object()
+        .filter(|o| o.len() == 1)
+        .and_then(|o| o.get(key))
 }
 
 fn write_units16(w: &mut Writer, v: &Value) -> Option<()> {
@@ -445,7 +500,11 @@ pub fn write_dyn(w: &mut Writer, v: &Value) {
                 w.tag(5);
                 w.count(units.len());
                 for u in units {
-                    w.0.extend_from_slice(&u16::try_from(u.as_u64().unwrap_or(0xFFFD)).unwrap_or(0xFFFD).to_le_bytes());
+                    w.0.extend_from_slice(
+                        &u16::try_from(u.as_u64().unwrap_or(0xFFFD))
+                            .unwrap_or(0xFFFD)
+                            .to_le_bytes(),
+                    );
                 }
             } else {
                 w.tag(7);
@@ -474,7 +533,11 @@ fn mismatch(schema: &str, v: &Value) -> String {
 /// Writes a JSON value as `schema`; the port's value must fit the original's type.
 pub fn write_value(w: &mut Writer, v: &Value, schema: &Schema) -> Result<(), String> {
     match schema {
-        Schema::I64 => w.i64(v.as_i64().or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64)).ok_or_else(|| mismatch("an integer", v))?),
+        Schema::I64 => w.i64(
+            v.as_i64()
+                .or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
+                .ok_or_else(|| mismatch("an integer", v))?,
+        ),
         Schema::F64 => w.f64(value_float(v).ok_or_else(|| mismatch("a float", v))?),
         Schema::Bool => w.bool(v.as_bool().ok_or_else(|| mismatch("a bool", v))?),
         Schema::Str => match v {

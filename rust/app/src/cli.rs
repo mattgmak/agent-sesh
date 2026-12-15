@@ -5,6 +5,9 @@ use clap::{Arg, ArgAction, Command, value_parser};
 /// The command `units::dispatch` gets when argv names no subcommand.
 pub const ROOT: &str = "agent-sesh";
 
+/// The interactive picker command.
+pub const PICK: &str = "pick";
+
 fn rest() -> Arg {
     Arg::new("args")
         .num_args(0..)
@@ -27,18 +30,14 @@ pub fn command() -> Command {
                 .disable_help_flag(true)
                 .arg(Arg::new("format").long("format").action(ArgAction::Count))
                 .arg(Arg::new("json").long("json").action(ArgAction::Count))
-                .arg(rest())
+                .arg(rest()),
         )
-        .subcommand(
-            Command::new("debug")
-                .disable_help_flag(true)
-                .arg(rest())
-        )
+        .subcommand(Command::new("debug").disable_help_flag(true).arg(rest()))
         .subcommand(
             Command::new("list")
                 .disable_help_flag(true)
                 .arg(Arg::new("json").long("json").action(ArgAction::Count))
-                .arg(rest())
+                .arg(rest()),
         )
         .subcommand(
             Command::new("notify")
@@ -48,18 +47,14 @@ pub fn command() -> Command {
                 .arg(Arg::new("event").long("event").action(ArgAction::Count))
                 .arg(Arg::new("session").long("session").action(ArgAction::Count))
                 .arg(Arg::new("title").long("title").action(ArgAction::Count))
-                .arg(rest())
+                .arg(rest()),
         )
-        .subcommand(
-            Command::new("preview")
-                .disable_help_flag(true)
-                .arg(rest())
-        )
+        .subcommand(Command::new("preview").disable_help_flag(true).arg(rest()))
         .subcommand(
             Command::new("version")
                 .disable_help_flag(true)
                 .alias("--version")
                 .alias("-v")
-                .arg(rest())
+                .arg(rest()),
         )
 }

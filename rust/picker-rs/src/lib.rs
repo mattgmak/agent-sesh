@@ -7,7 +7,9 @@ use std::ffi::{CString, c_char};
 
 use serde_json::{Value, json};
 
+pub mod fuzzy;
 pub mod port;
+pub mod tui;
 pub mod wire;
 
 /// Argument `i`, decoded from JSON into the port's parameter type.
@@ -120,13 +122,18 @@ pub fn call_json(name: &str, args: &str) -> String {
 #[unsafe(no_mangle)]
 // SAFETY: callers uphold the contract under `# Safety`.
 #[cfg(feature = "ffi")]
-pub unsafe extern "C" fn rust_anything_call(name: *const c_char, args: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn rust_anything_call(
+    name: *const c_char,
+    args: *const c_char,
+) -> *mut c_char {
     let text = |ptr: *const c_char| -> String {
         if ptr.is_null() {
             return String::new();
         }
         // SAFETY: the caller passes NUL-terminated strings that live for the call (see above).
-        unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
+        unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned()
     };
     let answer = call_json(&text(name), &text(args));
     // A JSON text never contains NUL: serde_json escapes it as \u0000.
@@ -218,7 +225,14 @@ pub unsafe extern "C" fn rust_anything_t_RunFzf(err: *mut *mut c_char) -> i32 {
 // SAFETY: exported unmangled under a name only rust-anything defines.
 #[unsafe(no_mangle)]
 // SAFETY: callers uphold the contract under `# Safety`.
-pub unsafe extern "C" fn rust_anything_t_ResolveTarget(ra_arg0_ptr: *const u8, ra_arg0_len: usize, out: *mut u8, out_cap: usize, out_len: *mut usize, err: *mut *mut c_char) -> i32 {
+pub unsafe extern "C" fn rust_anything_t_ResolveTarget(
+    ra_arg0_ptr: *const u8,
+    ra_arg0_len: usize,
+    out: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+    err: *mut *mut c_char,
+) -> i32 {
     // SAFETY: Go passes the string's bytes and length.
     let ra_arg0 = unsafe { go_str(ra_arg0_ptr, ra_arg0_len) };
     match run(|| port::resolve_target(ra_arg0)) {

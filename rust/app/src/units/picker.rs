@@ -7,6 +7,8 @@ use std::process::ExitCode;
 
 use clap::ArgMatches;
 
+use crate::cli;
+
 pub fn run(command: &str, _matches: &ArgMatches) -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
     match command {
@@ -53,6 +55,16 @@ pub fn run(command: &str, _matches: &ArgMatches) -> ExitCode {
         }
         _ => {
             let os_argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+            // A bare `agent-sesh` (or `pick`) opens the ratatui picker.
+            if argv.len() <= 2 || argv[1] == cli::PICK {
+                return match picker_rs::port::run() {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        ExitCode::FAILURE
+                    }
+                };
+            }
             crate::original::run(&os_argv[1..])
         }
     }

@@ -7,7 +7,10 @@ const ROOT: &str = match option_env!("RUST_ANYTHING_REPO") {
     Some(root) => root,
     None => concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
 };
-const RUN: &[&str] = &["sh", "/home/agent/hermes/.hermes/kanban/workspaces/t_5774d5c5/rec-env/run.sh"];
+const RUN: &[&str] = &[
+    "sh",
+    "/home/agent/hermes/.hermes/kanban/workspaces/t_5774d5c5/rec-env/run.sh",
+];
 
 /// Space-separated argv override for the original; the Nix package points this at the Go binary
 /// so fallbacks work outside the replay harness. Unset keeps the baked-in `RUN`.
@@ -107,9 +110,11 @@ fn run_with(args: &[OsString], input: Option<&[u8]>) -> ExitCode {
     if Path::new(program)
         .file_stem()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| ["python", "python3", "py"]
-            .iter()
-            .any(|candidate| name.eq_ignore_ascii_case(candidate)))
+        .is_some_and(|name| {
+            ["python", "python3", "py"]
+                .iter()
+                .any(|candidate| name.eq_ignore_ascii_case(candidate))
+        })
         && std::env::var_os("PYTHONIOENCODING").is_none()
     {
         command.env("PYTHONIOENCODING", "utf-8");
@@ -129,7 +134,10 @@ fn run_with(args: &[OsString], input: Option<&[u8]>) -> ExitCode {
     match status {
         Ok(status) => ExitCode::from(exit_code(status)),
         Err(e) => {
-            eprintln!("front door: cannot run the original `{}`: {e}", RUN.join(" "));
+            eprintln!(
+                "front door: cannot run the original `{}`: {e}",
+                RUN.join(" ")
+            );
             ExitCode::from(127)
         }
     }

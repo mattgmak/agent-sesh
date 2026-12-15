@@ -9,9 +9,87 @@
 
 use serde_json::{Value, json};
 
-/// Port of `RunFzf` (`internal/picker/fzf.go:57`).
+use crate::tui;
+
+/// Port of `RunFzf` (`internal/picker/fzf.go:57`): pipe the fzf items through
+/// fzf and switch the client to the chosen session.
 pub fn run_fzf() -> Result<(), String> {
-    unimplemented!("port `RunFzf` from internal/picker/fzf.go")
+    let path = registry_rs::port::default_path()?;
+    let sessions = registry_rs::port::load(path.clone())?;
+    let sessions = sanitize_and_persist(&path, sessions);
+    let sessions = sessions.as_array().cloned().unwrap_or_default();
+    if sessions.is_empty() {
+        return Ok(());
+    }
+    let self_bin = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut args: Vec<String> = vec![
+        "--tmux".to_string(),
+        "90%,90%".to_string(),
+        "--no-sort".to_string(),
+        "--ansi".to_string(),
+        "--read0".to_string(),
+        "--highlight-line".to_string(),
+        "--border".to_string(),
+        "rounded".to_string(),
+        "--border-label".to_string(),
+        " agent-sesh ".to_string(),
+        "--input-border".to_string(),
+        "rounded".to_string(),
+        "--preview-border".to_string(),
+        "rounded".to_string(),
+        "--prompt".to_string(),
+        "> ".to_string(),
+        "--header".to_string(),
+        "  Enter attach  ^x kill pane  ^X kill session  ^t new window".to_string(),
+        "--bind".to_string(),
+        "tab:down,btab:up".to_string(),
+        "--preview-window".to_string(),
+        "right:50%".to_string(),
+        "--preview".to_string(),
+        format!("{self_bin:?} preview {{1}}"),
+    ];
+    if std::env::var("AGENT_SESH_FZF_WINDOW").ok().as_deref() != Some("inline") {
+        args[0] = "--tmux".to_string();
+        args.insert(1, "90%,90%".to_string());
+    }
+    let mut child = std::process::Command::new("fzf")
+        .args(&args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    {
+        use std::io::Write;
+        let input = format_fzf_input(&Value::Array(sessions.clone()), detect_color_profile());
+        child
+            .stdin
+            .as_mut()
+            .ok_or_else(|| "fzf stdin missing".to_string())?
+            .write_all(input.as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        // fzf exits 130 on cancel, which is not an error.
+        if output.status.code() == Some(130) {
+            return Ok(());
+        }
+        return Err(format!("fzf exited {}", output.status));
+    }
+    let line = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if line.is_empty() {
+        return Ok(());
+    }
+    let key = line.split('\t').next().unwrap_or("").to_string();
+    for session in &sessions {
+        let id = str_field(session, "id");
+        let target = str_field(session, "tmux_target");
+        if target == key || id == key {
+            return tmux_rs::port::switch_client(target);
+        }
+    }
+    Err(format!("session {key:?} not found"))
 }
 
 /// Port of `Lookup` (`internal/picker/list.go:13`): find one session by id, tmux
@@ -107,7 +185,8 @@ fn sanitize_and_persist(path: &str, sessions: Value) -> Value {
     let pruned = result.get(1).cloned().unwrap_or(Value::Null);
     if registry_rs::port::should_persist_sanitize(sessions.clone(), sanitized.clone(), pruned)
         .unwrap_or(false)
-        && let Err(_) = registry_rs::port::save(path.to_string(), sanitized.clone()) {}
+        && let Err(_) = registry_rs::port::save(path.to_string(), sanitized.clone())
+    {}
     sort_sessions_value(sanitized)
 }
 
@@ -161,7 +240,7 @@ fn prompted_after(a: &Value, b: &Value) -> bool {
     }
 }
 
-fn str_field(value: &Value, key: &str) -> String {
+pub(crate) fn str_field(value: &Value, key: &str) -> String {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -187,8 +266,14 @@ fn parse_rfc3339(value: &str) -> Option<i64> {
         return None;
     }
     let num = |a: usize, c: usize| -> Option<i64> { v.get(a..c)?.parse::<i64>().ok() };
-    let (year, month, day, hour, min, sec) =
-        (num(0, 4)?, num(5, 7)?, num(8, 10)?, num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    let (year, month, day, hour, min, sec) = (
+        num(0, 4)?,
+        num(5, 7)?,
+        num(8, 10)?,
+        num(11, 13)?,
+        num(14, 16)?,
+        num(17, 19)?,
+    );
     if !(1970..=9999).contains(&year)
         || !(1..=12).contains(&month)
         || !(1..=31).contains(&day)
@@ -211,10 +296,7 @@ fn parse_rfc3339(value: &str) -> Option<i64> {
     }
     let mut rest = v.get(19..)?;
     if let Some(after_dot) = rest.strip_prefix('.') {
-        let digits = after_dot
-            .bytes()
-            .take_while(|c| c.is_ascii_digit())
-            .count();
+        let digits = after_dot.bytes().take_while(|c| c.is_ascii_digit()).count();
         if digits == 0 {
             return None;
         }
@@ -307,8 +389,8 @@ fn format_session_entry(session: &Value, width: i64, profile: Profile) -> Vec<St
     lines
 }
 
-/// Port of `formatPromptLine` (`internal/picker/entries.go:260`).
-fn format_prompt_line(session: &Value, width: i64, profile: Profile) -> String {
+/// The prompt text of one session, before icon and style are applied.
+pub(crate) fn prompt_text(session: &Value) -> String {
     let mut prompt = str_field(session, "last_prompt").trim().to_string();
     if prompt.is_empty() {
         prompt = str_field(session, "title").trim().to_string();
@@ -317,7 +399,12 @@ fn format_prompt_line(session: &Value, width: i64, profile: Profile) -> String {
         prompt = "(no prompt)".to_string();
     }
     // Collapse all whitespace runs to a single space (Go strings.Fields).
-    prompt = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    prompt.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Port of `formatPromptLine` (`internal/picker/entries.go:260`).
+fn format_prompt_line(session: &Value, width: i64, profile: Profile) -> String {
+    let prompt = prompt_text(session);
     render_icon_text_chunk(ICON_PROMPT, &prompt, PROMPT_STYLE, width, profile)
 }
 
@@ -331,17 +418,17 @@ const ICON_SUBAGENTS_RUNNING: &str = "\u{F04AA}";
 const ICON_BG_JOBS_RUNNING: &str = "\u{F08D6}";
 const ICON_HALTED: &str = "\u{F0377}";
 const ICON_AWAITING_INPUT: &str = "\u{F128}";
-const ICON_FOLDER: &str = "\u{F0256}";
+pub(crate) const ICON_FOLDER: &str = "\u{F0256}";
 const ICON_BRANCH: &str = "\u{F062C}";
 const ICON_AGENT: &str = "\u{F06A9}";
 const ICON_MODEL: &str = "\u{F09D1}";
 const ICON_SESSION: &str = "\u{F018D}";
 const ICON_SESSION_NAME: &str = "\u{F02E}";
 const ICON_PANE: &str = "\u{F0BCC}";
-const ICON_PROMPT: &str = "\u{F036A}";
+pub(crate) const ICON_PROMPT: &str = "\u{F036A}";
 
 /// Port of `statusIcon` (`internal/picker/picker.go:962`).
-fn status_icon(status: &str) -> &'static str {
+pub(crate) fn status_icon(status: &str) -> &'static str {
     match status {
         "working" => ICON_WORKING,
         "halted" => ICON_HALTED,
@@ -355,7 +442,7 @@ fn status_icon(status: &str) -> &'static str {
 }
 
 /// Port of `shortCWD` (`internal/picker/entries.go:69`).
-fn short_cwd(path: &str) -> String {
+pub(crate) fn short_cwd(path: &str) -> String {
     if path.is_empty() {
         return String::new();
     }
@@ -367,7 +454,7 @@ fn short_cwd(path: &str) -> String {
 }
 
 /// Port of `sessionPaneLabel` (`internal/picker/discover.go:64`).
-fn session_pane_label(session: &Value) -> String {
+pub(crate) fn session_pane_label(session: &Value) -> String {
     let window = str_field(session, "tmux_window").trim().to_string();
     let pane = str_field(session, "tmux_pane").trim().to_string();
     if window.is_empty() || pane.is_empty() {
@@ -381,8 +468,8 @@ fn session_pane_label(session: &Value) -> String {
 // ---------------------------------------------------------------------------
 
 /// Port of `colorprofile.Profile` as far as the env-based detection reaches.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Profile {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
     Ascii,
     Ansi,
     Ansi256,
@@ -392,12 +479,14 @@ enum Profile {
 /// Port of `detectColorProfile` (`internal/picker/colors.go:42`). Go falls back to
 /// `colorprofile.Detect(os.Stdout, ...)`; on a non-tty that yields Ascii, matching the
 /// env-only fallback used here.
-fn detect_color_profile() -> Profile {
+pub(crate) fn detect_color_profile() -> Profile {
     if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
         return Profile::Ascii;
     }
     let term = std::env::var("TERM").unwrap_or_default();
-    let color_term = std::env::var("COLORTERM").unwrap_or_default().to_lowercase();
+    let color_term = std::env::var("COLORTERM")
+        .unwrap_or_default()
+        .to_lowercase();
     if color_term == "truecolor" || color_term == "24bit" {
         return Profile::TrueColor;
     }
@@ -411,17 +500,17 @@ fn detect_color_profile() -> Profile {
 }
 
 /// A foreground color: either one of the 16 ANSI colors or a 256-color index.
-#[derive(Clone, Copy)]
-enum Fg {
+#[derive(Clone, Copy, Debug)]
+pub enum Fg {
     Ansi(u8),
     Ext(u8),
 }
 
-#[derive(Clone, Copy)]
-struct Style {
-    bold: bool,
-    faint: bool,
-    fg: Option<Fg>,
+#[derive(Clone, Copy, Debug)]
+pub struct Style {
+    pub bold: bool,
+    pub faint: bool,
+    pub fg: Option<Fg>,
 }
 
 const fn style(bold: bool, faint: bool, fg: Fg) -> Style {
@@ -443,10 +532,10 @@ const TOOL_STYLE: Style = style(true, false, Fg::Ansi(5));
 const SUBAGENT_COUNT_STYLE: Style = style(true, false, Fg::Ansi(5));
 const BG_JOB_COUNT_STYLE: Style = style(true, false, Fg::Ansi(4));
 const CWD_STYLE: Style = style(false, true, Fg::Ansi(4));
-const PROMPT_STYLE: Style = style(false, true, Fg::Ansi(7));
+pub(crate) const PROMPT_STYLE: Style = style(false, true, Fg::Ansi(7));
 
 /// Port of `statusLabelStyle` (`internal/picker/colors.go:75-91`).
-fn status_label_style(status: &str) -> Style {
+pub(crate) fn status_label_style(status: &str) -> Style {
     match status {
         "working" | "tool_call" | "subagents_running" | "bg_jobs_running" => {
             style(true, false, Fg::Ansi(2))
@@ -517,7 +606,8 @@ fn ansi_from_ext(n: u8) -> u8 {
     let g = (i / 6) % 6;
     let b = i % 6;
     let bright = r.max(g).max(b) >= 4;
-    let hue = (if b > 0 { 1 } else { 0 }) | (if g > 0 { 2 } else { 0 }) | (if r > 0 { 4 } else { 0 });
+    let hue =
+        (if b > 0 { 1 } else { 0 }) | (if g > 0 { 2 } else { 0 }) | (if r > 0 { 4 } else { 0 });
     if bright { 90 + hue } else { 30 + hue }
 }
 
@@ -543,7 +633,7 @@ fn ansi_rgb(n: u8) -> (u8, u8, u8) {
     TABLE[n.min(15) as usize]
 }
 
-fn ext_rgb(n: u8) -> (u8, u8, u8) {
+pub(crate) fn ext_rgb(n: u8) -> (u8, u8, u8) {
     if n < 16 {
         return ansi_rgb(n);
     }
@@ -552,22 +642,12 @@ fn ext_rgb(n: u8) -> (u8, u8, u8) {
         return (v, v, v);
     }
     let i = n - 16;
-    let scale = |v: u8| -> u8 {
-        if v == 0 {
-            0
-        } else {
-            55 + v * 40
-        }
-    };
-    (
-        scale(i / 36),
-        scale((i / 6) % 6),
-        scale(i % 6),
-    )
+    let scale = |v: u8| -> u8 { if v == 0 { 0 } else { 55 + v * 40 } };
+    (scale(i / 36), scale((i / 6) % 6), scale(i % 6))
 }
 
 /// Port of `ensureResetSuffix` (`internal/picker/ansi_clip.go:37`).
-fn ensure_reset_suffix(line: &str) -> String {
+pub(crate) fn ensure_reset_suffix(line: &str) -> String {
     if line.contains('\x1b') && !line.ends_with("\x1b[0m") {
         format!("{line}\x1b[0m")
     } else {
@@ -576,7 +656,7 @@ fn ensure_reset_suffix(line: &str) -> String {
 }
 
 /// Port of `truncateANSI` (`internal/picker/ansi_clip.go:12`).
-fn truncate_ansi(line: &str, width: i64) -> String {
+pub(crate) fn truncate_ansi(line: &str, width: i64) -> String {
     if width < 1 {
         return String::new();
     }
@@ -621,7 +701,7 @@ fn ansi_truncate(line: &str, width: usize) -> String {
 }
 
 /// Port of `lipgloss.Width`: display cells of the text, ignoring SGR sequences.
-fn display_width(text: &str) -> i64 {
+pub(crate) fn display_width(text: &str) -> i64 {
     let mut width = 0i64;
     let mut rest = text;
     while !rest.is_empty() {
@@ -684,7 +764,7 @@ fn is_plain_ascii(text: &str) -> bool {
 }
 
 /// Port of `ellipsis` (`internal/picker/entries.go:33`).
-fn ellipsis(text: &str, width: i64) -> String {
+pub(crate) fn ellipsis(text: &str, width: i64) -> String {
     if width < 1 {
         return "…".to_string();
     }
@@ -757,14 +837,14 @@ fn render_icon_text_chunk(
     ensure_reset_suffix(&rendered)
 }
 
-struct MetaChunk {
-    icon: &'static str,
-    text: String,
-    style: Style,
+pub struct MetaChunk {
+    pub icon: &'static str,
+    pub text: String,
+    pub style: Style,
 }
 
 /// Port of `buildMetaChunks` (`internal/picker/entries.go:108`).
-fn build_meta_chunks(session: &Value) -> Vec<MetaChunk> {
+pub(crate) fn build_meta_chunks(session: &Value) -> Vec<MetaChunk> {
     let mut agent = str_field(session, "agent").trim().to_string();
     if agent.is_empty() {
         agent = "pi".to_string(); // config.DefaultAgent
@@ -800,7 +880,12 @@ fn build_meta_chunks(session: &Value) -> Vec<MetaChunk> {
         text: agent,
         style: AGENT_STYLE,
     });
-    if session.get("subagents_running").and_then(Value::as_i64).unwrap_or(0) > 0 {
+    if session
+        .get("subagents_running")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        > 0
+    {
         chunks.push(MetaChunk {
             icon: ICON_SUBAGENTS_RUNNING,
             text: session
@@ -811,7 +896,12 @@ fn build_meta_chunks(session: &Value) -> Vec<MetaChunk> {
             style: SUBAGENT_COUNT_STYLE,
         });
     }
-    if session.get("bg_jobs_running").and_then(Value::as_i64).unwrap_or(0) > 0 {
+    if session
+        .get("bg_jobs_running")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        > 0
+    {
         chunks.push(MetaChunk {
             icon: ICON_BG_JOBS_RUNNING,
             text: session
@@ -1003,8 +1093,16 @@ fn go_quote(s: &str) -> String {
             }
             // Non-ASCII whitespace (except U+0020) and format characters are
             // not printable in Go's unicode.IsPrint, so %q escapes them.
-            '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200f}' | '\u{2028}' | '\u{2029}'
-            | '\u{202f}' | '\u{205f}' | '\u{2060}'..='\u{2064}' | '\u{3000}' | '\u{feff}' => {
+            '\u{00a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200f}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{3000}'
+            | '\u{feff}' => {
                 out.push_str(&format!("\\u{:04x}", c as u32));
             }
             c => out.push(c),
@@ -1014,7 +1112,22 @@ fn go_quote(s: &str) -> String {
     out
 }
 
+/// Load, sanitize, persist and sort the registry. The TUI reloads with this.
+pub(crate) fn load_sessions() -> Result<Value, String> {
+    let path = registry_rs::port::default_path()?;
+    let sessions = registry_rs::port::load(path.clone())?;
+    Ok(sanitize_and_persist(&path, sessions))
+}
+
+/// Display status of one session, `""` when the registry cannot say.
+pub(crate) fn display_status(session: &Value) -> String {
+    registry_rs::port::display_status_json(session.clone())
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
 /// Port of `Run` (`internal/picker/picker.go:161`).
 pub fn run() -> Result<(), String> {
-    unimplemented!("port `Run` from internal/picker/picker.go")
+    tui::run()
 }
