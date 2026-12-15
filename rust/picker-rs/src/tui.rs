@@ -656,7 +656,7 @@ pub fn ratatui_style(style: crate::port::Style, profile: Profile) -> Style {
     }
     if let Some(fg) = style.fg {
         out = out.fg(match fg {
-            crate::port::Fg::Ansi(n) => Color::Indexed(n.min(15)),
+            crate::port::Fg::Ansi(n) => palette_color(n, profile),
             crate::port::Fg::Ext(n) => match profile {
                 Profile::TrueColor => {
                     let (r, g, b) = crate::port::ext_rgb(n);
@@ -669,12 +669,25 @@ pub fn ratatui_style(style: crate::port::Style, profile: Profile) -> Style {
     out
 }
 
+/// Color of one ANSI palette entry. The Go picker emits the 24-bit form of
+/// the entry under TrueColor, so the Rust frame must carry the same RGB and
+/// not a palette index.
+fn palette_color(n: u8, profile: Profile) -> Color {
+    match profile {
+        Profile::TrueColor => {
+            let (r, g, b) = crate::port::ansi_rgb(n);
+            Color::Rgb(r, g, b)
+        }
+        _ => Color::Indexed(n.min(15)),
+    }
+}
+
 /// Style of a fuzzy match: the chunk hue plus a bold ANSI 8 background.
 pub fn highlight_style(base: Style, profile: Profile) -> Style {
     if profile == Profile::Ascii {
         return base;
     }
-    base.add_modifier(Modifier::BOLD).bg(Color::Indexed(8))
+    base.add_modifier(Modifier::BOLD).bg(palette_color(HIGHLIGHT_BG, profile))
 }
 
 /// Style of the status marker at the head of a row.
@@ -687,7 +700,7 @@ pub fn gutter_style(status: &str, selected: bool, profile: Profile) -> Style {
     let mut style = status_style(status, profile);
     if profile != Profile::Ascii {
         style = if selected {
-            style.bg(Color::Indexed(15))
+            style.bg(palette_color(15, profile))
         } else {
             style.add_modifier(Modifier::DIM)
         };
@@ -778,7 +791,7 @@ impl Clone for Piece {
     }
 }
 
-fn piece_cells(text: &str, style: Style, query: &str, _profile: Profile) -> Vec<Cell> {
+fn piece_cells(text: &str, style: Style, query: &str, profile: Profile) -> Vec<Cell> {
     let hits: Vec<usize> = if query.is_empty() {
         Vec::new()
     } else {
@@ -792,7 +805,7 @@ fn piece_cells(text: &str, style: Style, query: &str, _profile: Profile) -> Vec<
             let style = if hits.contains(&col) {
                 style
                     .add_modifier(Modifier::BOLD)
-                    .bg(Color::Indexed(HIGHLIGHT_BG))
+                    .bg(palette_color(HIGHLIGHT_BG, profile))
             } else {
                 style
             };
@@ -1055,7 +1068,7 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
     }
     window.truncate(visible);
 
-    let rail = scroll_rail(all_rows.len(), visible, start);
+    let rail = scroll_rail(all_rows.len(), visible, start, app.profile);
     for (index, line) in window.iter_mut().enumerate() {
         let used = crate::width::str_width(line_text(line).as_str());
         if used + 1 < line_width {
@@ -1068,9 +1081,9 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
 }
 
 /// Port of Go `scrollRail`: thumb and track glyphs per row.
-fn scroll_rail(total: usize, visible: usize, top: usize) -> Vec<(String, Style)> {
+fn scroll_rail(total: usize, visible: usize, top: usize, profile: Profile) -> Vec<(String, Style)> {
     let dim = Style::new()
-        .fg(Color::Indexed(8))
+        .fg(palette_color(8, profile))
         .add_modifier(Modifier::DIM);
     let thumb_style = dim;
     if visible < 1 {
@@ -1159,7 +1172,7 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, col
     Widget::render(
         GutterCell {
             text: PREVIEW_SEPARATOR.to_string(),
-            style: Style::new().fg(Color::Indexed(8)),
+            style: Style::new().fg(palette_color(8, app.profile)),
         },
         Rect::new(area.x + offset, area.y, 1, area.height),
         frame.buffer_mut(),
@@ -1974,6 +1987,63 @@ mod sgr {
         assert_eq!(cells[0].1.fg, Some(Color::Indexed(208)), "{:#?}", cells[0].1);
         assert!(cells[0].1.add_modifier.contains(Modifier::BOLD));
         assert_eq!(cells[5].1.fg, None, "{:#?}", cells[5].1);
+    }
+
+    /// A 24-bit SGR must survive the parse and the buffer write: the frame
+    /// carries real RGB, not a clamped palette entry.
+    #[test]
+    fn rgb_survives_parse_and_buffer_write() {
+        use ratatui::backend::TestBackend;
+        let mut style = Style::new();
+        sgr_apply(&mut style, "\u{1b}[1;38;2;175;95;255m");
+        assert_eq!(style.fg, Some(Color::Rgb(175, 95, 255)), "{style:#?}");
+        let mut terminal = Terminal::new(TestBackend::new(16, 1)).unwrap();
+        terminal.draw(|frame| {
+            Widget::render(
+                LineCell {
+                    line: cells_to_line(vec![Cell { c: 'x', style }]),
+                },
+                Rect::new(0, 0, 16, 1),
+                frame.buffer_mut(),
+            );
+        })
+        .unwrap();
+        assert_eq!(
+            terminal.backend().buffer()[(0, 0)].fg,
+            Color::Rgb(175, 95, 255)
+        );
+    }
+
+    /// Under TrueColor the port styles map onto RGB, matching the lipgloss
+    /// side. The 256 and 16 palette paths keep their indexed form.
+    #[test]
+    fn truecolor_profile_maps_styles_to_rgb() {
+        let ansi = crate::port::Style {
+            bold: false,
+            faint: false,
+            fg: Some(crate::port::Fg::Ansi(1)),
+        };
+        assert_eq!(
+            ratatui_style(ansi, Profile::TrueColor).fg,
+            Some(Color::Rgb(205, 0, 0))
+        );
+        let ext = crate::port::Style {
+            bold: false,
+            faint: false,
+            fg: Some(crate::port::Fg::Ext(135)),
+        };
+        assert_eq!(
+            ratatui_style(ext, Profile::TrueColor).fg,
+            Some(Color::Rgb(175, 95, 255))
+        );
+        assert_eq!(
+            ratatui_style(ansi, Profile::Ansi256).fg,
+            Some(Color::Indexed(1))
+        );
+        assert_eq!(
+            highlight_style(Style::new(), Profile::TrueColor).bg,
+            Some(Color::Rgb(127, 127, 127))
+        );
     }
 }
 

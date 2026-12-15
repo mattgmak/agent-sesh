@@ -306,7 +306,7 @@ fn main() {
             "layout/scroll_rail",
             Box::new(|_| {
                 let mut sum = 0usize;
-                for (glyph, _) in scroll_rail(300, 30, 7) {
+                for (glyph, _) in scroll_rail(300, 30, 7, Profile::TrueColor) {
                     sum += glyph.len();
                 }
                 sum as u64

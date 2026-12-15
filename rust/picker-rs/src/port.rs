@@ -611,7 +611,7 @@ fn ansi_from_ext(n: u8) -> u8 {
     if bright { 90 + hue } else { 30 + hue }
 }
 
-fn ansi_rgb(n: u8) -> (u8, u8, u8) {
+pub(crate) fn ansi_rgb(n: u8) -> (u8, u8, u8) {
     const TABLE: [(u8, u8, u8); 16] = [
         (0, 0, 0),
         (205, 0, 0),
