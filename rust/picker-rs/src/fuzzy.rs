@@ -26,7 +26,9 @@ const GAP_PENALTY_CAP: i64 = 8;
 /// One fuzzy match: where it lands and how good it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FuzzyMatch {
-    /// Byte offsets of the matched characters, in text order.
+    /// Display columns of the matched characters, in text order. Wide
+    /// glyphs, nerd-font icons and combining marks count through
+    /// [`crate::width::rune_width`], the same function the renderer walks.
     pub positions: Vec<usize>,
     /// Higher is better. An empty query scores 0.
     pub score: i64,
@@ -54,6 +56,7 @@ pub fn match_positions(haystack: &str, query: &str) -> Option<FuzzyMatch> {
     let mut score = 0i64;
     let mut qi = 0usize;
     let mut last: Option<usize> = None;
+    let mut col = 0usize;
     for (i, c) in text.iter().enumerate() {
         if qi == needle.len() {
             break;
@@ -62,6 +65,7 @@ pub fn match_positions(haystack: &str, query: &str) -> Option<FuzzyMatch> {
             if last.is_some() {
                 score -= GAP_PENALTY.min(GAP_PENALTY_CAP);
             }
+            col += crate::width::rune_width(*c);
             continue;
         }
         let mut bonus = 0i64;
@@ -75,7 +79,8 @@ pub fn match_positions(haystack: &str, query: &str) -> Option<FuzzyMatch> {
             bonus += CONSECUTIVE_BONUS;
         }
         score += bonus;
-        positions.push(byte_offset(&text, i));
+        positions.push(col);
+        col += crate::width::rune_width(*c);
         last = Some(i);
         qi += 1;
     }
@@ -95,8 +100,8 @@ pub fn matches(haystack: &str, query: &str) -> bool {
     match_positions(haystack, query).is_some()
 }
 
-/// Byte offsets of the matched characters, empty when there is no match.
-pub fn matched_offsets(haystack: &str, query: &str) -> Vec<usize> {
+/// Display columns of the matched characters, empty when there is no match.
+pub fn matched_columns(haystack: &str, query: &str) -> Vec<usize> {
     match_positions(haystack, query).map_or_else(Vec::new, |m| m.positions)
 }
 
@@ -119,11 +124,6 @@ fn eq_ignore_case(a: char, b: char) -> bool {
     a == b || a.to_lowercase().eq(b.to_lowercase())
 }
 
-/// Byte offset of the character at `char_index`.
-fn byte_offset(text: &[char], char_index: usize) -> usize {
-    text.iter().take(char_index).map(|c| c.len_utf8()).sum()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn empty_query_matches_everything() {
         assert_eq!(score("anything", ""), 0);
-        assert_eq!(matched_offsets("abc", ""), Vec::<usize>::new());
+        assert_eq!(matched_columns("abc", ""), Vec::<usize>::new());
         assert_eq!(filter(["a", "b"], ""), vec![0, 1]);
     }
 
@@ -147,8 +147,8 @@ mod tests {
         assert!(matches("MyBranch", "mb"));
         assert!(matches("mybranch", "MB"));
         assert_eq!(
-            matched_offsets("MyBranch", "MB"),
-            matched_offsets("mybranch", "mb")
+            matched_columns("MyBranch", "MB"),
+            matched_columns("mybranch", "mb")
         );
     }
 
@@ -176,15 +176,33 @@ mod tests {
     }
 
     #[test]
-    fn offsets_are_byte_offsets_on_multibyte_text() {
+    fn columns_are_display_columns_on_multibyte_text() {
         let text = "ünïcøde branch";
         let found = match_positions(text, "ünb").unwrap();
-        assert_eq!(found.positions, vec![0, 2, 11]);
-        let chars: Vec<char> = text.chars().collect();
-        for byte in &found.positions {
-            assert!(text.is_char_boundary(*byte));
-            assert!(chars.contains(&text[*byte..].chars().next().unwrap()));
-        }
+        // Every glyph is one column, so columns equal rune indices.
+        assert_eq!(found.positions, vec![0, 1, 8]);
+    }
+
+    #[test]
+    fn columns_count_nerd_font_icons_as_two() {
+        // The nerd-font icon fills two terminal cells. A query after it
+        // must report columns past the icon, not byte or rune indices.
+        let found = match_positions("\u{F018D} smoke", "sm").unwrap();
+        assert_eq!(found.positions, vec![3, 4]);
+    }
+
+    #[test]
+    fn columns_count_wide_glyphs_as_two() {
+        // 中 fills two columns. The characters after it shift by two.
+        let found = match_positions("ab中cd", "中c").unwrap();
+        assert_eq!(found.positions, vec![2, 4]);
+    }
+
+    #[test]
+    fn columns_skip_combining_marks() {
+        // A combining mark adds no column. The next character keeps its column.
+        let found = match_positions("e\u{0301}x", "ex").unwrap();
+        assert_eq!(found.positions, vec![0, 1]);
     }
 
     #[test]

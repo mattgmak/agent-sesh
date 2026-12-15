@@ -46,7 +46,7 @@ func ellipsis(text string, width int) string {
 		}
 		return text[:width-1] + "…"
 	}
-	if lipgloss.Width(text) <= width {
+	if StringWidth(text) <= width {
 		return text
 	}
 	// The measured width only grows with the prefix, so binary search the longest
@@ -57,7 +57,7 @@ func ellipsis(text string, width int) string {
 	lo, hi := 0, len(runes)
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
-		if lipgloss.Width(string(runes[:mid])) <= limit {
+		if StringWidth(string(runes[:mid])) <= limit {
 			lo = mid
 		} else {
 			hi = mid - 1
@@ -94,7 +94,7 @@ func renderIconTextChunk(icon, text string, style lipgloss.Style, maxWidth int) 
 	}
 
 	iconPrefix := style.Render(icon + " ")
-	iconWidth := lipgloss.Width(iconPrefix)
+	iconWidth := StringWidth(iconPrefix)
 	if iconWidth >= maxWidth {
 		return ensureResetSuffix(truncateANSI(iconPrefix, maxWidth))
 	}
@@ -102,7 +102,7 @@ func renderIconTextChunk(icon, text string, style lipgloss.Style, maxWidth int) 
 	textBudget := maxWidth - iconWidth
 	text = ellipsis(text, textBudget)
 	rendered := style.Render(icon + " " + text)
-	if lipgloss.Width(rendered) > maxWidth {
+	if StringWidth(rendered) > maxWidth {
 		rendered = truncateANSI(rendered, maxWidth-1) + "…"
 	}
 	return ensureResetSuffix(rendered)
@@ -163,7 +163,7 @@ func layoutMetaChunks(status registry.Status, chunks []metaChunk, width int) []s
 	pieces := make([]piece, 0, len(chunks)+1)
 	statusContent := renderStatusChunk(status)
 	if statusContent != "" {
-		pieces = append(pieces, piece{content: statusContent, width: lipgloss.Width(statusContent), isStatus: true})
+		pieces = append(pieces, piece{content: statusContent, width: StringWidth(statusContent), isStatus: true})
 	}
 	for i := range chunks {
 		chunk := chunks[i]
@@ -171,11 +171,11 @@ func layoutMetaChunks(status registry.Status, chunks []metaChunk, width int) []s
 		if content == "" {
 			continue
 		}
-		pieces = append(pieces, piece{content: content, width: lipgloss.Width(content), chunk: &chunks[i]})
+		pieces = append(pieces, piece{content: content, width: StringWidth(content), chunk: &chunks[i]})
 	}
 
 	const sep = " "
-	sepWidth := lipgloss.Width(sep)
+	sepWidth := StringWidth(sep)
 
 	var lines []string
 	var current []piece
@@ -206,7 +206,7 @@ func layoutMetaChunks(status registry.Status, chunks []metaChunk, width int) []s
 
 	renderExclusive := func(p piece) string {
 		content := renderAtWidth(p, width)
-		if lipgloss.Width(content) > width {
+		if StringWidth(content) > width {
 			content = truncateANSI(content, width-1) + "…"
 		}
 		return ensureResetSuffix(content)
@@ -228,12 +228,12 @@ func layoutMetaChunks(status registry.Status, chunks []metaChunk, width int) []s
 			if len(current) == 1 && current[0].isStatus {
 				if remaining := width - used - sepWidth; remaining >= 1 {
 					content := renderAtWidth(p, remaining)
-					if lipgloss.Width(content) > remaining {
+					if StringWidth(content) > remaining {
 						content = truncateANSI(content, remaining-1) + "…"
 					}
 					used += sepWidth
-					current = append(current, piece{content: ensureResetSuffix(content), width: lipgloss.Width(content), chunk: p.chunk, isStatus: p.isStatus})
-					used += lipgloss.Width(content)
+					current = append(current, piece{content: ensureResetSuffix(content), width: StringWidth(content), chunk: p.chunk, isStatus: p.isStatus})
+					used += StringWidth(content)
 					continue
 				}
 			}
@@ -328,8 +328,10 @@ func splitLineTokens(line string) []lineToken {
 
 // highlightFuzzy wraps the characters query matches in fuzzyHighlightStyle.
 // It runs after truncation: escapes carry no width, so the line keeps its
-// width. The last active SGR sequence is re-applied after each highlighted
-// run, so a meta chunk keeps its own foreground hue.
+// width. Match positions are display columns, so the walk advances by
+// RuneWidth, the same function the scorer used. The last active SGR sequence
+// is re-applied after each highlighted run, so a meta chunk keeps its own
+// foreground hue.
 func highlightFuzzy(line, query string) string {
 	if query == "" || compat.Profile == colorprofile.Ascii {
 		return line
@@ -353,6 +355,7 @@ func highlightFuzzy(line, query string) string {
 	var out strings.Builder
 	active := ""
 	off := 0
+	col := 0
 	runStart := -1
 	flushRun := func() {
 		if runStart < 0 {
@@ -370,7 +373,7 @@ func highlightFuzzy(line, query string) string {
 			continue
 		}
 		for _, r := range tok.text {
-			if matched[off] {
+			if matched[col] {
 				if runStart < 0 {
 					runStart = off
 				}
@@ -381,6 +384,7 @@ func highlightFuzzy(line, query string) string {
 				out.WriteRune(r)
 			}
 			off += utf8.RuneLen(r)
+			col += RuneWidth(r)
 		}
 	}
 	flushRun()

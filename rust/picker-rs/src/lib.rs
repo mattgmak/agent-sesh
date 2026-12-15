@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 pub mod fuzzy;
 pub mod port;
 pub mod tui;
+pub mod width;
 pub mod wire;
 
 /// Argument `i`, decoded from JSON into the port's parameter type.

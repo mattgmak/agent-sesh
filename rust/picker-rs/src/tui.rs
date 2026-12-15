@@ -1,12 +1,12 @@
-//! ratatui port of the Bubble Tea picker TUI (`internal/picker/picker.go`).
-//!
-//! ADR-002: layout, content, keybindings and behavior match the Go picker 1:1.
-//! Byte-identical ANSI output is not attempted. The one deliberate upgrade is the
-//! fuzzy filter: the Go picker matches a plain substring, this one uses the
-//! fzf-style scorer in [`crate::fuzzy`] and highlights the matched characters.
-//!
-//! Everything that does not touch the terminal is a pure function over
-//! `(session, query, width)`, so the row renderer and the geometry are unit tested.
+// ratatui port of the Bubble Tea picker TUI (`internal/picker/picker.go`).
+//
+// ADR-002: layout, content, keybindings and behavior match the Go picker 1:1.
+// Byte-identical ANSI output is not attempted. The one deliberate upgrade is the
+// fuzzy filter: the Go picker matches a plain substring, this one uses the
+// fzf-style scorer in [`crate::fuzzy`] and highlights the matched characters.
+//
+// Everything that does not touch the terminal is a pure function over
+// `(session, query, width)`, so the row renderer and the geometry are unit tested.
 
 use std::io::{IsTerminal, Write};
 use std::sync::{mpsc, Mutex};
@@ -22,10 +22,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 use ratatui::{Frame, Terminal};
 use serde_json::Value;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::fuzzy;
-use crate::port::{self, Profile};
+use crate::port::Profile;
 
 /// Nerd Font codepoints the Go picker uses in the footer and the gutter.
 const ICON_RENAME: &str = "\u{F0455}";
@@ -191,7 +189,7 @@ impl App {
             status_line: String::new(),
             quitting: false,
             attach: false,
-            profile: port::detect_color_profile(),
+            profile: crate::port::detect_color_profile(),
             preview: Preview::default(),
             loading: true,
             size: (0, 0),
@@ -206,7 +204,7 @@ impl App {
     /// Reload the registry, keep the cursor on the same session when it survives.
     pub fn reload(&mut self) -> Result<(), String> {
         let keep = self.selected().map(|s| session_key(s));
-        let loaded = port::load_sessions()?;
+        let loaded = crate::port::load_sessions()?;
         self.sessions = loaded.as_array().cloned().unwrap_or_default();
         self.reconcile();
         if let Some(key) = keep {
@@ -225,7 +223,7 @@ impl App {
 
     /// Refilter and reset the scroll offset.
     pub fn reconcile(&mut self) {
-        self.visible = fuzzy::filter(self.sessions.iter().map(|s| haystack(s)), &self.filter);
+        self.visible = crate::fuzzy::filter(self.sessions.iter().map(|s| haystack(s)), &self.filter);
         self.clamp_cursor();
         self.top = 0;
         self.schedule_preview(PreviewSchedule::Normal);
@@ -261,7 +259,7 @@ impl App {
             self.reset_preview();
             return;
         };
-        let target = port::str_field(session, "tmux_target");
+        let target = crate::port::str_field(session, "tmux_target");
         if target.is_empty() {
             self.reset_preview();
             return;
@@ -326,7 +324,7 @@ impl App {
         let target = target.to_string();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let (content, error) = match port::preview(target.clone()) {
+            let (content, error) = match crate::port::preview(target.clone()) {
                 Ok(content) => (content, String::new()),
                 Err(error) => (String::new(), error),
             };
@@ -417,7 +415,7 @@ impl App {
         }
         let busy = self.selected().map_or(false, |s| {
             matches!(
-                port::str_field(s, "status").as_str(),
+                crate::port::str_field(s, "status").as_str(),
                 "working" | "tool_call" | "subagents_running" | "bg_jobs_running"
             )
         });
@@ -430,7 +428,7 @@ impl App {
             .map_or(true, |at| at.elapsed() >= PREVIEW_LIVE_REFRESH);
         if stale {
             if let Some(session) = self.selected() {
-                let target = port::str_field(session, "tmux_target");
+                let target = crate::port::str_field(session, "tmux_target");
                 self.start_preview_fetch(&target);
             }
         }
@@ -449,7 +447,7 @@ impl App {
     /// `ctrl+x`: kill the pane of the selected session, then reload.
     fn kill_pane(&mut self) {
         if let Some(session) = self.selected().cloned() {
-            let target = port::str_field(&session, "tmux_target");
+            let target = crate::port::str_field(&session, "tmux_target");
             self.status_line = run_or_status(tmux_rs::port::kill_pane(target));
         }
         self.after_action();
@@ -458,7 +456,7 @@ impl App {
     /// `ctrl+X`: kill the tmux session that holds the selected pane.
     fn kill_session(&mut self) {
         if let Some(session) = self.selected().cloned() {
-            let name = port::str_field(&session, "tmux_session");
+            let name = crate::port::str_field(&session, "tmux_session");
             self.status_line = run_or_status(tmux_rs::port::kill_session(name));
         }
         self.after_action();
@@ -467,7 +465,7 @@ impl App {
     /// `ctrl+t`: open a new window in the pane directory.
     fn new_window(&mut self) {
         if let Some(session) = self.selected().cloned() {
-            let target = port::str_field(&session, "tmux_target");
+            let target = crate::port::str_field(&session, "tmux_target");
             self.status_line = run_or_status(tmux_rs::port::new_window_at_pane_path(target));
             if self.status_line.is_empty() {
                 self.status_line = "new window created".to_string();
@@ -478,7 +476,7 @@ impl App {
     /// `ctrl+r`: prefill the rename input with the current session name.
     fn start_rename(&mut self) {
         if let Some(session) = self.selected().cloned() {
-            let target = port::str_field(&session, "tmux_target");
+            let target = crate::port::str_field(&session, "tmux_target");
             self.rename = tmux_rs::port::session_name(target).unwrap_or_default();
         }
         self.mode = Mode::Rename;
@@ -509,8 +507,8 @@ impl App {
         let Some(session) = self.selected().cloned() else {
             return;
         };
-        let target = port::str_field(&session, "tmux_target");
-        if port::str_field(&session, "status") == "halted" {
+        let target = crate::port::str_field(&session, "tmux_target");
+        if crate::port::str_field(&session, "status") == "halted" {
             let mut updated = self.sessions.clone();
             if let Some(slot) = updated.iter_mut().find(|s| **s == session) {
                 slot["status"] = Value::String("idle".to_string());
@@ -538,16 +536,16 @@ fn run_or_status(result: Result<(), String>) -> String {
 }
 
 fn session_key(session: &Value) -> String {
-    let id = port::str_field(session, "id");
+    let id = crate::port::str_field(session, "id");
     if !id.is_empty() {
         return id;
     }
-    port::str_field(session, "tmux_target")
+    crate::port::str_field(session, "tmux_target")
 }
 
 fn session_name_of(session: Option<&Value>) -> String {
     session
-        .map(|s| port::str_field(s, "tmux_session"))
+        .map(|s| crate::port::str_field(s, "tmux_session"))
         .unwrap_or_default()
 }
 
@@ -570,7 +568,7 @@ fn haystack(session: &Value) -> String {
         "tmux_target",
     ]
     .iter()
-    .map(|key| port::str_field(session, key))
+    .map(|key| crate::port::str_field(session, key))
     .collect::<Vec<_>>()
     .join(" ")
     .to_lowercase()
@@ -645,7 +643,7 @@ pub struct Cell {
 }
 
 /// Map a port style onto a ratatui style. The Ascii profile drops every attribute.
-pub fn ratatui_style(style: port::Style, profile: Profile) -> Style {
+pub fn ratatui_style(style: crate::port::Style, profile: Profile) -> Style {
     if profile == Profile::Ascii {
         return Style::new();
     }
@@ -658,10 +656,10 @@ pub fn ratatui_style(style: port::Style, profile: Profile) -> Style {
     }
     if let Some(fg) = style.fg {
         out = out.fg(match fg {
-            port::Fg::Ansi(n) => Color::Indexed(n.min(15)),
-            port::Fg::Ext(n) => match profile {
+            crate::port::Fg::Ansi(n) => Color::Indexed(n.min(15)),
+            crate::port::Fg::Ext(n) => match profile {
                 Profile::TrueColor => {
-                    let (r, g, b) = port::ext_rgb(n);
+                    let (r, g, b) = crate::port::ext_rgb(n);
                     Color::Rgb(r, g, b)
                 }
                 _ => Color::Indexed(n.min(255)),
@@ -681,7 +679,7 @@ pub fn highlight_style(base: Style, profile: Profile) -> Style {
 
 /// Style of the status marker at the head of a row.
 pub fn status_style(status: &str, profile: Profile) -> Style {
-    ratatui_style(port::status_label_style(status), profile)
+    ratatui_style(crate::port::status_label_style(status), profile)
 }
 
 /// Style of the left gutter bar of one row.
@@ -703,7 +701,7 @@ pub fn wrap_cells(cells: Vec<Cell>, width: usize) -> Vec<Vec<Cell>> {
     let mut current: Vec<Cell> = Vec::new();
     let mut used = 0usize;
     for cell in cells {
-        let w = UnicodeWidthChar::width(cell.c).unwrap_or(1);
+        let w = crate::width::rune_width(cell.c);
         if used + w > width && !current.is_empty() {
             lines.push(std::mem::take(&mut current));
             used = 0;
@@ -723,7 +721,7 @@ pub fn clip_cells(cells: Vec<Cell>, width: usize) -> Vec<Cell> {
     let mut used = 0usize;
     let mut cut = false;
     for cell in cells {
-        let w = UnicodeWidthChar::width(cell.c).unwrap_or(1);
+        let w = crate::width::rune_width(cell.c);
         if used + w > width {
             cut = true;
             break;
@@ -784,18 +782,21 @@ fn piece_cells(text: &str, style: Style, query: &str, _profile: Profile) -> Vec<
     let hits: Vec<usize> = if query.is_empty() {
         Vec::new()
     } else {
-        crate::fuzzy::matched_offsets(text, query)
+        crate::fuzzy::matched_columns(text, query)
     };
+    // The scorer reports display columns, so walk the columns, not the
+    // character indices. A wide matched glyph keeps its whole cell run.
+    let mut col = 0usize;
     text.chars()
-        .enumerate()
-        .map(|(index, c)| {
-            let style = if hits.contains(&index) {
+        .map(|c| {
+            let style = if hits.contains(&col) {
                 style
                     .add_modifier(Modifier::BOLD)
                     .bg(Color::Indexed(HIGHLIGHT_BG))
             } else {
                 style
             };
+            col += crate::width::rune_width(c);
             Cell { c, style }
         })
         .collect()
@@ -809,7 +810,7 @@ fn truncate_cells(cells: Vec<Cell>, width: usize) -> Vec<Cell> {
     let mut used = 0usize;
     let mut out: Vec<Cell> = Vec::new();
     for cell in cells {
-        let w = UnicodeWidthChar::width(cell.c).unwrap_or(1);
+        let w = crate::width::rune_width(cell.c);
         if used + w > width {
             break;
         }
@@ -845,7 +846,7 @@ fn wrap_pieces(pieces: Vec<Piece>, width: usize) -> Vec<Vec<Cell>> {
                 let remaining = width.saturating_sub(used + SEP);
                 if remaining >= 1 {
                     let cut = truncate_cells(p.cells, remaining);
-                    let w = UnicodeWidthStr::width(
+                    let w = crate::width::str_width(
                         cut.iter().map(|c| c.c).collect::<String>().as_str(),
                     );
                     used += SEP;
@@ -897,30 +898,30 @@ pub fn row_lines(
     if width < 1 {
         return Vec::new();
     }
-    let status = port::display_status(session);
-    let status_text = format!("{} ", port::status_icon(&status));
+    let status = crate::port::display_status(session);
+    let status_text = format!("{} ", crate::port::status_icon(&status));
     let status_style = status_style(&status, profile);
     let mut pieces = vec![Piece {
         cells: piece_cells(&status_text, status_style, query, profile),
-        width: UnicodeWidthStr::width(status_text.as_str()),
+        width: crate::width::str_width(status_text.as_str()),
         is_status: true,
     }];
-    for chunk in port::build_meta_chunks(session) {
+    for chunk in crate::port::build_meta_chunks(session) {
         let text = format!("{} {}", chunk.icon, chunk.text);
         pieces.push(Piece {
             cells: piece_cells(&text, ratatui_style(chunk.style, profile), query, profile),
-            width: UnicodeWidthStr::width(text.as_str()),
+            width: crate::width::str_width(text.as_str()),
             is_status: false,
         });
     }
     let mut lines: Vec<Line<'static>> =
         wrap_pieces(pieces, width).into_iter().map(cells_to_line).collect();
 
-    let prompt = port::prompt_text(session);
-    let prompt_text = format!("{} {}", port::ICON_PROMPT, prompt);
+    let prompt = crate::port::prompt_text(session);
+    let prompt_text = format!("{} {}", crate::port::ICON_PROMPT, prompt);
     let prompt_cells = piece_cells(
         &prompt_text,
-        ratatui_style(port::PROMPT_STYLE, profile),
+        ratatui_style(crate::port::PROMPT_STYLE, profile),
         query,
         profile,
     );
@@ -936,7 +937,7 @@ pub fn empty_lines(filter: &str, loading: bool) -> Vec<Line<'static>> {
     }
     if filter.is_empty() {
         vec![
-            Line::styled(format!("  {}  No sessions", port::ICON_FOLDER), dim),
+            Line::styled(format!("  {}  No sessions", crate::port::ICON_FOLDER), dim),
             Line::styled("  Start an agent in tmux", dim),
         ]
     } else {
@@ -965,7 +966,7 @@ fn line_text(line: &Line) -> String {
 
 /// Pad one line to `width` columns with plain spaces, like lipgloss `Width`.
 fn pad_line(line: &mut Line<'static>, width: usize) {
-    let used = UnicodeWidthStr::width(line_text(line).as_str());
+    let used = crate::width::str_width(line_text(line).as_str());
     if used >= width {
         return;
     }
@@ -993,7 +994,7 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
     // of the window. Iterate the same way.
     for (index, session_index) in app.visible.iter().rev().enumerate() {
         let session = &app.sessions[*session_index];
-        let status = port::display_status(session);
+        let status = crate::port::display_status(session);
         // Go marks `i == opts.cursor` over the forward entry order, not over
         // the bottom-up rows it builds.
         let selected = *session_index == app.cursor;
@@ -1056,7 +1057,7 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
 
     let rail = scroll_rail(all_rows.len(), visible, start);
     for (index, line) in window.iter_mut().enumerate() {
-        let used = UnicodeWidthStr::width(line_text(line).as_str());
+        let used = crate::width::str_width(line_text(line).as_str());
         if used + 1 < line_width {
             line.spans.push(Span::raw(" ".repeat(line_width - 1 - used)));
         }
@@ -1200,7 +1201,7 @@ type PreviewCell = (char, Style);
 /// Go forwards it to the terminal, so the preview shows the pane's real colors
 /// instead of the escape text.
 fn preview_cells(line: &str, width: usize) -> Vec<PreviewCell> {
-    let clipped = port::truncate_ansi(line, width.try_into().unwrap_or(1));
+    let clipped = crate::port::truncate_ansi(line, width.try_into().unwrap_or(1));
     let mut cells: Vec<PreviewCell> = Vec::new();
     let mut style = Style::new();
     let mut rest = clipped.as_str();
@@ -1212,7 +1213,7 @@ fn preview_cells(line: &str, width: usize) -> Vec<PreviewCell> {
             continue;
         }
         let c = rest.chars().next().unwrap_or(' ');
-        let wide = UnicodeWidthChar::width(c).unwrap_or(1) > 1;
+        let wide = crate::width::rune_width(c) > 1;
         cells.push((c, style));
         if wide {
             cells.push((' ', style));
@@ -1326,7 +1327,7 @@ fn preview_tail(mut all: Vec<String>, width: usize, rows: usize, faint: bool) ->
     let start = all.len().saturating_sub(rows);
     let body: Vec<String> = all[start..]
         .iter()
-        .map(|l| port::truncate_ansi(l, width.try_into().unwrap_or(1)))
+        .map(|l| crate::port::truncate_ansi(l, width.try_into().unwrap_or(1)))
         .collect();
     (body, faint)
 }
@@ -1365,7 +1366,7 @@ impl Widget for LineCell {
                 break;
             }
             let text = clip_to_width(&span.content, room);
-            let used = UnicodeWidthStr::width(text.as_str());
+            let used = crate::width::str_width(text.as_str());
             buf.set_stringn(x, area.y, &text, room, span.style);
             x = x.saturating_add(used as u16);
         }
@@ -1385,7 +1386,7 @@ fn clip_to_width(text: &str, width: usize) -> String {
     let mut out = String::new();
     let mut used = 0usize;
     for c in text.chars() {
-        let w = UnicodeWidthChar::width(c).unwrap_or(1);
+        let w = crate::width::rune_width(c);
         if used + w > width {
             break;
         }
@@ -1408,7 +1409,7 @@ const PREVIEW_IDLE_TICK: Duration = PREVIEW_LIVE_REFRESH;
 pub fn run() -> Result<(), String> {
     if !std::io::stdout().is_terminal() {
         // No terminal: the fzf-style list is the honest answer.
-        print!("{}", port::list(false)?);
+        print!("{}", crate::port::list(false)?);
         return Ok(());
     }
     enable_raw_mode().map_err(|e| e.to_string())?;
@@ -1740,7 +1741,7 @@ mod tests {
         let lines = row_lines(&session(), "", 120, Profile::Ansi256);
         assert!(lines.len() >= 2, "{}", lines.len());
         let head = plain(&lines[0]);
-        assert!(head.starts_with(port::status_icon("working")), "{head}");
+        assert!(head.starts_with(crate::port::status_icon("working")), "{head}");
         assert!(head.contains("picker-port"));
         assert!(head.contains("pi-work"));
         assert!(head.contains("3.2"), "{head}");
@@ -1758,7 +1759,9 @@ mod tests {
             .filter(|s| s.style.bg == Some(Color::Indexed(8)))
             .map(|s| s.content.to_string())
             .collect();
-        assert_eq!(marked.chars().count(), 2, "{marked:?}");
+        // The columns skip the nerd-font icon, so the mark lands on the
+        // real matched characters, not on shifted ones.
+        assert_eq!(marked, "fz", "{marked:?}");
         let unmarked: String = head
             .spans
             .iter()
@@ -1767,8 +1770,37 @@ mod tests {
             .collect();
         // Every unmarked character still renders, so the highlight only
         // repaints the matched run.
-        assert!(unmarked.contains("fuz"), "{unmarked}");
+        assert!(unmarked.contains("uzy"), "{unmarked}");
         assert!(unmarked.contains("highlight"), "{unmarked}");
+    }
+
+    #[test]
+    fn highlight_columns_count_nerd_font_icons_as_two() {
+        // The status and branch icons fill two columns each. A byte or
+        // rune index shifts the highlight; a display column does not.
+        let lines = row_lines(&session(), "fz", 200, Profile::Ansi256);
+        let marked: String = lines
+            .iter()
+            .flat_map(|l| l.spans.iter())
+            .filter(|s| s.style.bg == Some(Color::Indexed(8)))
+            .map(|s| s.content.to_string())
+            .collect();
+        assert_eq!(marked, "fz", "{marked:?}");
+    }
+
+    #[test]
+    fn highlight_survives_the_wrap_boundary() {
+        // A narrow width wraps the row. The matched cells keep their style
+        // across the wrap, so the marked run stays exactly two characters.
+        let lines = row_lines(&session(), "fz", 30, Profile::Ansi256);
+        assert!(lines.len() >= 2, "{}", lines.len());
+        let marked: String = lines
+            .iter()
+            .flat_map(|l| l.spans.iter())
+            .filter(|s| s.style.bg == Some(Color::Indexed(8)))
+            .map(|s| s.content.to_string())
+            .collect();
+        assert_eq!(marked.chars().count(), 2, "{marked:?}");
     }
 
     #[test]
@@ -1973,7 +2005,7 @@ mod schedule {
             status_line: String::new(),
             quitting: false,
             attach: false,
-            profile: port::detect_color_profile(),
+            profile: crate::port::detect_color_profile(),
             preview: Preview::default(),
             loading: false,
             size: (200, 50),

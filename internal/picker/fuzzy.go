@@ -13,7 +13,6 @@ import (
 	"math"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 const (
@@ -28,7 +27,9 @@ const (
 const NoMatch = math.MinInt
 
 // FuzzyMatch holds where a match lands and how good it is. Positions are
-// byte offsets of the matched characters, in text order.
+// display columns of the matched characters, in text order. Wide glyphs,
+// nerd-font icons and combining marks count through RuneWidth, the same
+// function the renderer walks.
 type FuzzyMatch struct {
 	Positions []int
 	Score     int
@@ -49,6 +50,7 @@ func MatchPositions(haystack, query string) (FuzzyMatch, bool) {
 	var match FuzzyMatch
 	last := -1
 	qi := 0
+	col := 0
 	for i, c := range text {
 		if qi == len(needle) {
 			break
@@ -57,6 +59,7 @@ func MatchPositions(haystack, query string) (FuzzyMatch, bool) {
 			if last >= 0 {
 				match.Score -= min(fuzzyGapPenalty, fuzzyGapPenaltyCap)
 			}
+			col += RuneWidth(c)
 			continue
 		}
 		bonus := 0
@@ -70,7 +73,8 @@ func MatchPositions(haystack, query string) (FuzzyMatch, bool) {
 			bonus += fuzzyConsecutiveBonus
 		}
 		match.Score += bonus
-		match.Positions = append(match.Positions, byteOffset(text, i))
+		match.Positions = append(match.Positions, col)
+		col += RuneWidth(c)
 		last = i
 		qi++
 	}
@@ -113,13 +117,4 @@ func eqIgnoreCase(a, b rune) bool {
 
 func isAlphanumeric(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r)
-}
-
-// byteOffset returns the byte offset of the character at index i.
-func byteOffset(text []rune, i int) int {
-	offset := 0
-	for _, r := range text[:i] {
-		offset += utf8.RuneLen(r)
-	}
-	return offset
 }

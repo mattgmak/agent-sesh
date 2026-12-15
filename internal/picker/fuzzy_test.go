@@ -8,6 +8,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/compat"
 	"github.com/charmbracelet/colorprofile"
+
+	"github.com/mattgmak/agent-sesh/internal/registry"
 )
 
 func setANSI256(t *testing.T) {
@@ -77,13 +79,14 @@ func TestFuzzyBonuses(t *testing.T) {
 	}
 }
 
-func TestFuzzyByteOffsetsMultibyte(t *testing.T) {
+func TestFuzzyColumnsMultibyte(t *testing.T) {
 	text := "ünïcøde branch"
 	found, ok := MatchPositions(text, "ünb")
 	if !ok {
 		t.Fatal("expected match")
 	}
-	want := []int{0, 2, 11}
+	// Every glyph is one column, so columns equal rune indices.
+	want := []int{0, 1, 8}
 	if len(found.Positions) != len(want) {
 		t.Fatalf("expected %v, got %v", want, found.Positions)
 	}
@@ -91,6 +94,88 @@ func TestFuzzyByteOffsetsMultibyte(t *testing.T) {
 		if p != want[i] {
 			t.Fatalf("expected %v, got %v", want, found.Positions)
 		}
+	}
+}
+
+func TestFuzzyColumnsNerdFontIcon(t *testing.T) {
+	// The nerd-font icon fills two terminal cells. A query after it must
+	// report columns past the icon, not byte or rune indices.
+	found, ok := MatchPositions("\U000F018D smoke", "sm")
+	if !ok {
+		t.Fatal("expected match")
+	}
+	want := []int{3, 4}
+	if fmt.Sprint(found.Positions) != fmt.Sprint(want) {
+		t.Fatalf("expected %v, got %v", want, found.Positions)
+	}
+}
+
+func TestFuzzyColumnsWideGlyphInMatch(t *testing.T) {
+	// 中 fills two columns. The characters after it shift by two.
+	found, ok := MatchPositions("ab中cd", "中c")
+	if !ok {
+		t.Fatal("expected match")
+	}
+	want := []int{2, 4}
+	if fmt.Sprint(found.Positions) != fmt.Sprint(want) {
+		t.Fatalf("expected %v, got %v", want, found.Positions)
+	}
+}
+
+func TestFuzzyColumnsCombiningMark(t *testing.T) {
+	// A combining mark adds no column. The next character keeps its column.
+	found, ok := MatchPositions("e\u0301x", "ex")
+	if !ok {
+		t.Fatal("expected match")
+	}
+	want := []int{0, 1}
+	if fmt.Sprint(found.Positions) != fmt.Sprint(want) {
+		t.Fatalf("expected %v, got %v", want, found.Positions)
+	}
+}
+
+// highlightedRuns returns the visible characters inside fuzzyHighlightStyle.
+func highlightedRuns(line string) []string {
+	const open = "\x1b[1;48;5;8m"
+	var runs []string
+	for _, part := range strings.Split(line, open)[1:] {
+		run, _, _ := strings.Cut(part, "\x1b[m")
+		runs = append(runs, run)
+	}
+	return runs
+}
+
+func TestHighlightFuzzyNerdIconAndWideGlyph(t *testing.T) {
+	setANSI256(t)
+	line := "\U000F018D a中b"
+	out := highlightFuzzy(line, "中b")
+	runs := highlightedRuns(out)
+	if len(runs) != 1 || runs[0] != "中b" {
+		t.Fatalf("expected one run %q, got %q", "中b", runs)
+	}
+	if StringWidth(out) != StringWidth(line) {
+		t.Fatalf("highlight changed width: %d vs %d", StringWidth(out), StringWidth(line))
+	}
+}
+
+func TestHighlightFuzzySpansWrapBoundary(t *testing.T) {
+	setANSI256(t)
+	s := registry.Session{
+		TmuxSession: "demo",
+		Branch:      "feature/wide-branch-extra",
+		LastPrompt:  "wide branch work",
+	}
+	lines := formatSessionEntryFuzzy("widebranch")(s, 16)
+	if len(lines) < 2 {
+		t.Fatalf("expected the entry to wrap, got %d lines: %q", len(lines), lines)
+	}
+	var marked []string
+	for _, line := range lines {
+		marked = append(marked, highlightedRuns(line)...)
+	}
+	joined := strings.Join(marked, "")
+	if !strings.Contains(joined, "wide") {
+		t.Fatalf("wrap split the match, marked runs: %q", marked)
 	}
 }
 
