@@ -18,7 +18,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Widget};
+use ratatui::widgets::Widget;
 use ratatui::{Frame, Terminal};
 use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -27,7 +27,6 @@ use crate::fuzzy;
 use crate::port::{self, Profile};
 
 /// Nerd Font codepoints the Go picker uses in the footer and the gutter.
-const ICON_FILTER: &str = "\u{F0349}";
 const ICON_RENAME: &str = "\u{F0455}";
 const GUTTER: &str = "\u{258C}";
 const RAIL_THUMB: &str = "\u{2588}";
@@ -45,9 +44,6 @@ const PREVIEW_WIDTH_PCT: usize = 40;
 const PREVIEW_MIN_WIDTH: usize = 80;
 /// Rows the split needs before the preview column turns on.
 const PREVIEW_MIN_HEIGHT: u16 = 6;
-
-const HELP: &str =
-    "  Enter attach  ^x kill pane  ^X kill session  ^t new window  ^r rename  q quit";
 
 /// Input mode. Rename steals the keyboard from the filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -454,40 +450,6 @@ pub fn gutter_style(status: &str, selected: bool, profile: Profile) -> Style {
     style
 }
 
-/// Build the cells of one chunk: `icon text`, with matched characters highlighted.
-fn chunk_cells(icon: &str, text: &str, base: Style, query: &str, profile: Profile) -> Vec<Cell> {
-    let mut cells: Vec<Cell> = format!("{icon} ")
-        .chars()
-        .map(|c| Cell { c, style: base })
-        .collect();
-    let mark = highlight_style(base, profile);
-    let offsets = fuzzy::matched_offsets(text, query);
-    for (i, c) in text.chars().enumerate() {
-        let style = if offsets.contains(&char_byte_offset(text, i)) {
-            mark
-        } else {
-            base
-        };
-        cells.push(Cell { c, style });
-    }
-    cells
-}
-
-fn char_byte_offset(text: &str, char_index: usize) -> usize {
-    text.chars().take(char_index).map(|c| c.len_utf8()).sum()
-}
-
-/// Append cells to `out`, inserting `sep` between chunks.
-fn push_chunk(out: &mut Vec<Cell>, cells: Vec<Cell>, sep: bool) {
-    if sep && !out.is_empty() {
-        out.push(Cell {
-            c: ' ',
-            style: cells.first().map(|c| c.style).unwrap_or_default(),
-        });
-    }
-    out.extend(cells);
-}
-
 /// Wrap cells into lines of at most `width` display columns.
 pub fn wrap_cells(cells: Vec<Cell>, width: usize) -> Vec<Vec<Cell>> {
     let mut lines: Vec<Vec<Cell>> = Vec::new();
@@ -554,6 +516,131 @@ fn cells_to_line(cells: Vec<Cell>) -> Line<'static> {
 }
 
 /// Render one session row: the meta lines plus the prompt line.
+/// One meta piece: the rendered cells plus the column width Go measures.
+struct Piece {
+    cells: Vec<Cell>,
+    width: usize,
+    is_status: bool,
+}
+
+impl Clone for Piece {
+    fn clone(&self) -> Self {
+        Self {
+            cells: self.cells.clone(),
+            width: self.width,
+            is_status: self.is_status,
+        }
+    }
+}
+
+fn piece_cells(text: &str, style: Style, query: &str, _profile: Profile) -> Vec<Cell> {
+    let hits: Vec<usize> = if query.is_empty() {
+        Vec::new()
+    } else {
+        crate::fuzzy::matched_offsets(text, query)
+    };
+    text.chars()
+        .enumerate()
+        .map(|(index, c)| {
+            let style = if hits.contains(&index) {
+                style
+                    .add_modifier(Modifier::BOLD)
+                    .bg(Color::Indexed(HIGHLIGHT_BG))
+            } else {
+                style
+            };
+            Cell { c, style }
+        })
+        .collect()
+}
+
+/// Background the fuzzy scorer paints matched characters with.
+const HIGHLIGHT_BG: u8 = 8;
+
+fn truncate_cells(cells: Vec<Cell>, width: usize) -> Vec<Cell> {
+    let total = cells.len();
+    let mut used = 0usize;
+    let mut out: Vec<Cell> = Vec::new();
+    for cell in cells {
+        let w = UnicodeWidthChar::width(cell.c).unwrap_or(1);
+        if used + w > width {
+            break;
+        }
+        used += w;
+        out.push(cell);
+    }
+    if out.len() < total && !out.is_empty() {
+        let last = out.len() - 1;
+        out[last].c = '…';
+    }
+    out
+}
+
+/// Port of Go `layoutMetaChunks`: greedy chunk fill, with the status marker
+/// glued to the first chunk when that chunk alone overflows the line.
+fn wrap_pieces(pieces: Vec<Piece>, width: usize) -> Vec<Vec<Cell>> {
+    const SEP: usize = 1;
+    let mut lines: Vec<Vec<Cell>> = Vec::new();
+    let mut current: Vec<Cell> = Vec::new();
+    let mut widths: Vec<usize> = Vec::new();
+    let mut first_is_status = false;
+    let mut used = 0usize;
+
+    for idx in 0..pieces.len() {
+        let p = pieces[idx].clone();
+        let need = if widths.is_empty() {
+            p.width
+        } else {
+            used + SEP + p.width
+        };
+        if !widths.is_empty() && need > width {
+            if widths.len() == 1 && !p.is_status && first_is_status {
+                let remaining = width.saturating_sub(used + SEP);
+                if remaining >= 1 {
+                    let cut = truncate_cells(p.cells, remaining);
+                    let w = UnicodeWidthStr::width(
+                        cut.iter().map(|c| c.c).collect::<String>().as_str(),
+                    );
+                    used += SEP;
+                    current.push(Cell { c: ' ', style: Style::new() });
+                    current.extend(cut);
+                    widths[0] = used + w;
+                    used += w;
+                    continue;
+                }
+            }
+            lines.push(current);
+            current = Vec::new();
+            widths.clear();
+            first_is_status = false;
+            used = 0;
+        }
+        if p.width > width {
+            lines.push(truncate_cells(p.cells, width));
+            continue;
+        }
+        if !widths.is_empty() {
+            used += SEP;
+            current.push(Cell { c: ' ', style: Style::new() });
+        }
+        used += p.width;
+        widths.push(p.width);
+        if widths.len() == 1 {
+            first_is_status = p.is_status;
+        }
+        current.extend(p.cells);
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(Vec::new());
+    }
+    lines
+}
+
+/// Render one session row: the meta lines plus the prompt line. `width` is the
+/// entry budget Go passes, which already excludes the gutter and the rail.
 pub fn row_lines(
     session: &Value,
     query: &str,
@@ -564,41 +651,34 @@ pub fn row_lines(
         return Vec::new();
     }
     let status = port::display_status(session);
-    let status_cells: Vec<Cell> = format!("{} ", port::status_icon(&status))
-        .chars()
-        .map(|c| Cell {
-            c,
-            style: status_style(&status, profile),
-        })
-        .collect();
-    let mut cells = Vec::new();
-    push_chunk(&mut cells, status_cells, false);
+    let status_text = format!("{} ", port::status_icon(&status));
+    let status_style = status_style(&status, profile);
+    let mut pieces = vec![Piece {
+        cells: piece_cells(&status_text, status_style, query, profile),
+        width: UnicodeWidthStr::width(status_text.as_str()),
+        is_status: true,
+    }];
     for chunk in port::build_meta_chunks(session) {
-        let base = ratatui_style(chunk.style, profile);
-        push_chunk(
-            &mut cells,
-            chunk_cells(chunk.icon, &chunk.text, base, query, profile),
-            true,
-        );
+        let text = format!("{} {}", chunk.icon, chunk.text);
+        pieces.push(Piece {
+            cells: piece_cells(&text, ratatui_style(chunk.style, profile), query, profile),
+            width: UnicodeWidthStr::width(text.as_str()),
+            is_status: false,
+        });
     }
-    let mut lines: Vec<Vec<Cell>> = wrap_cells(cells, width)
-        .into_iter()
-        .map(|line| clip_cells(line, width))
-        .collect();
+    let mut lines: Vec<Line<'static>> =
+        wrap_pieces(pieces, width).into_iter().map(cells_to_line).collect();
+
     let prompt = port::prompt_text(session);
-    let prompt_cells = chunk_cells(
-        port::ICON_PROMPT,
-        &prompt,
+    let prompt_text = format!("{} {}", port::ICON_PROMPT, prompt);
+    let prompt_cells = piece_cells(
+        &prompt_text,
         ratatui_style(port::PROMPT_STYLE, profile),
         query,
         profile,
     );
-    lines.extend(
-        wrap_cells(prompt_cells, width)
-            .into_iter()
-            .map(|line| clip_cells(line, width)),
-    );
-    lines.into_iter().map(cells_to_line).collect()
+    lines.push(cells_to_line(truncate_cells(prompt_cells, width)));
+    lines
 }
 
 /// The empty-state rows the Go picker shows in place of the list.
@@ -624,170 +704,268 @@ pub fn empty_lines(filter: &str, loading: bool) -> Vec<Line<'static>> {
 // Frame
 // ---------------------------------------------------------------------------
 
+/// Column the row text starts at: the gutter, then one space.
+const GUTTER_GAP: usize = 2;
+
+/// Display width of one line, counting every span.
+fn line_text(line: &Line) -> String {
+    line
+        .spans
+        .iter()
+        .map(|s| s.content.to_string())
+        .collect()
+}
+
+/// Pad one line to `width` columns with plain spaces, like lipgloss `Width`.
+fn pad_line(line: &mut Line<'static>, width: usize) {
+    let used = UnicodeWidthStr::width(line_text(line).as_str());
+    if used >= width {
+        return;
+    }
+    let pad = " ".repeat(width - used);
+    line.spans.push(Span::raw(pad));
+}
+
+/// Port of Go `renderListFrame`: the entry rows, bottom-anchored, with the
+/// scroll rail in the last column. Returns exactly `visible` rows.
+fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'static>> {
+    if visible < 1 {
+        return Vec::new();
+    }
+    let rail_width = 1usize;
+    let body_width = line_width
+        .saturating_sub(1 + GUTTER_GAP + rail_width)
+        .max(1);
+
+    let mut all_rows: Vec<Line<'static>> = Vec::new();
+    // Row range of every entry, indexed by its position in `app.visible`.
+    let mut entry_rows: Vec<(usize, usize)> = Vec::new();
+    let mut row_starts: Vec<usize> = Vec::new();
+    let total = app.visible.len();
+    // Go builds the rows bottom-up, so the newest session ends up at the top
+    // of the window. Iterate the same way.
+    for (index, session_index) in app.visible.iter().rev().enumerate() {
+        let session = &app.sessions[*session_index];
+        let status = port::display_status(session);
+        // Go marks `i == opts.cursor` over the forward entry order, not over
+        // the bottom-up rows it builds.
+        let selected = *session_index == app.cursor;
+        let mut lines = row_lines(session, &app.filter, body_width, app.profile);
+        let gutter = gutter_style(&status, selected, app.profile);
+        lines = lines
+            .into_iter()
+            .map(|line| {
+                let mut out = Line::from("");
+                out.spans.push(Span::styled(GUTTER.to_string(), gutter));
+                out.spans.push(Span::raw(" "));
+                out.spans.extend(line.spans);
+                out
+            })
+            .collect();
+        entry_rows.push((all_rows.len(), lines.len()));
+        all_rows.extend(lines);
+        if index + 1 < total {
+            all_rows.push(Line::from(""));
+        }
+    }
+    row_starts.clear();
+    for (start, len) in &entry_rows {
+        row_starts.push(*start);
+        row_starts.push(start + len);
+    }
+    row_starts.reverse();
+
+    if all_rows.is_empty() {
+        let mut rows: Vec<Line<'static>> = empty_lines(
+            if !app.filter.is_empty() { "q" } else { "" },
+            app.loading && app.sessions.is_empty(),
+        );
+        while rows.len() < visible {
+            rows.push(Line::from(""));
+        }
+        rows.truncate(visible);
+        return rows;
+    }
+
+    // Bottom-anchor the window, then pull it back when the cursor leaves it.
+    let mut start = all_rows.len().saturating_sub(visible);
+    let cursor_start = entry_rows.get(app.cursor).map(|r| r.0).unwrap_or(0);
+    let cursor_end = entry_rows
+        .get(app.cursor)
+        .map(|r| r.0 + r.1)
+        .unwrap_or(0);
+    if cursor_start < start {
+        start = cursor_start;
+    }
+    if cursor_end > start + visible {
+        start = cursor_end.saturating_sub(visible);
+    }
+    let end = (start + visible).min(all_rows.len());
+    let mut window: Vec<Line<'static>> = all_rows[start..end].to_vec();
+    while window.len() < visible {
+        window.insert(0, Line::from(""));
+    }
+    window.truncate(visible);
+
+    let rail = scroll_rail(all_rows.len(), visible, start);
+    for (index, line) in window.iter_mut().enumerate() {
+        let used = UnicodeWidthStr::width(line_text(line).as_str());
+        if used + 1 < line_width {
+            line.spans.push(Span::raw(" ".repeat(line_width - 1 - used)));
+        }
+        line.spans
+            .push(Span::styled(rail[index].0.clone(), rail[index].1));
+    }
+    window
+}
+
+/// Port of Go `scrollRail`: thumb and track glyphs per row.
+fn scroll_rail(total: usize, visible: usize, top: usize) -> Vec<(String, Style)> {
+    let dim = Style::new()
+        .fg(Color::Indexed(8))
+        .add_modifier(Modifier::DIM);
+    let thumb_style = dim;
+    if visible < 1 {
+        return Vec::new();
+    }
+    let (thumb, start) = if total <= visible {
+        (visible, 0usize)
+    } else if visible <= 1 {
+        (1, 0usize)
+    } else {
+        let t = ((visible * visible) / total.max(1)).clamp(1, visible);
+        let track = visible - t;
+        let s = if track > 0 {
+            (top * track / total.saturating_sub(visible).max(1)).min(track)
+        } else {
+            0
+        };
+        (t, s)
+    };
+    (0..visible)
+        .map(|i| {
+            if total <= visible || (i >= start && i < start + thumb) {
+                (RAIL_THUMB.to_string(), thumb_style)
+            } else {
+                (RAIL_TRACK.to_string(), dim)
+            }
+        })
+        .collect()
+}
+
+/// Go `footerView`: two spaces, the prompt, and the filter text.
+fn footer_line(app: &App) -> Line<'static> {
+    let prompt = if app.mode == Mode::Rename {
+        format!("{ICON_RENAME} ")
+    } else {
+        "> ".to_string()
+    };
+    let text = if app.mode == Mode::Rename {
+        app.rename.clone()
+    } else {
+        app.filter.clone()
+    };
+    Line::from(format!("  {prompt}{text}"))
+}
+
 /// Draw one frame. Pure over `App`, so tests can drive it with a `TestBackend`.
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     let width = layout_width(area.width) as usize;
     let height = layout_height(area.height) as usize;
+    clear(frame.buffer_mut(), area);
     if width == 0 || height == 0 {
-        frame.render_widget(Paragraph::new("Loading..."), area);
         return;
     }
+    let visible = visible_count(height as u16);
     let cols = preview_cols(width);
-    let split = split_active(width, height as u16, app.sessions.len());
-    let list_width = if split { width - cols } else { width };
-    // The rail column owns the last column of the list area.
-    let content = content_width(width).min(list_width.saturating_sub(GUTTER_GAP as usize + 1));
-    let budget = body_rows(area.height);
-    let total = app.visible.len();
+    let split = split_active(width, height as u16, app.sessions.len()) && cols > 0;
+    let list_width = if split { content_width(width) } else { width };
 
-    draw_rows(frame, app, area, content, budget);
+    let mut rows = list_frame_rows(app, visible, list_width);
+    rows.push(Line::from(""));
+    rows.push(footer_line(app));
+    if split {
+        for row in &mut rows {
+            pad_line(row, list_width);
+        }
+    }
+    for (index, line) in rows.into_iter().enumerate() {
+        let y = area.y + index as u16;
+        if y >= area.y + area.height {
+            break;
+        }
+        Widget::render(
+            LineCell { line },
+            Rect::new(area.x, y, area.width, 1),
+            frame.buffer_mut(),
+        );
+    }
     if split {
         draw_preview(frame, app, area, list_width, cols);
     }
-    draw_footer(frame, app, area, budget, total);
 }
-
-/// Draw the row lines that fit the body region, bottom-anchored like Go
-/// `formatAnchoredBody`. Every entry contributes one to three lines, so the
-/// budget bounds lines, not entries.
-fn draw_rows(frame: &mut Frame, app: &App, area: Rect, content: usize, budget: usize) {
-    let mut rows: Vec<(Style, Line<'static>)> = Vec::new();
-    for (index, session_index) in app.visible.iter().enumerate() {
-        if rows.len() >= budget {
-            break;
-        }
-        let session = &app.sessions[*session_index];
-        let status = port::display_status(session);
-        let selected = index == app.cursor;
-        let mut lines = row_lines(session, &app.filter, content, app.profile);
-        if selected {
-            for line in &mut lines {
-                *line = line.clone().patch_style(SELECTED_STYLE);
-            }
-        }
-        let gutter = gutter_style(&status, selected, app.profile);
-        let room = budget - rows.len();
-        lines.truncate(room);
-        for line in lines {
-            rows.push((gutter, line));
-        }
-    }
-    // Bottom-anchor: the list grows upward from the footer.
-    let y0 = budget.saturating_sub(rows.len());
-    for (offset, (gutter, line)) in rows.into_iter().enumerate() {
-        let y = area.y + (y0 + offset) as u16;
-        Widget::render(
-            GutterCell {
-                text: GUTTER.to_string(),
-                style: gutter,
-            },
-            Rect::new(area.x, y, 1, 1),
-            frame.buffer_mut(),
-        );
-        Widget::render(
-            LineCell { line },
-            Rect::new(
-                area.x + GUTTER_GAP,
-                y,
-                content as u16,
-                1,
-            ),
-            frame.buffer_mut(),
-        );
-    }
-}
-
-/// Style of the selected row: the Go `Background(15)` highlight.
-const SELECTED_STYLE: Style = Style::new().bg(Color::Indexed(15));
 
 fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, cols: usize) {
-    let preview_x = area.x + list_width as u16;
+    let offset = u16::try_from(list_width).unwrap_or(0);
     Widget::render(
         GutterCell {
             text: PREVIEW_SEPARATOR.to_string(),
             style: Style::new().fg(Color::Indexed(8)),
         },
-        Rect::new(preview_x, area.y, 1, area.height),
+        Rect::new(area.x + offset, area.y, 1, area.height),
         frame.buffer_mut(),
     );
+    let inner_w = cols.saturating_sub(1).max(1);
+    let room = usize::from(area.width.saturating_sub(offset.saturating_add(1)));
     let inner = Rect::new(
-        preview_x + 1,
+        area.x + offset + 1,
         area.y,
-        cols.saturating_sub(1) as u16,
+        u16::try_from(inner_w.min(room)).unwrap_or(1),
         area.height,
     );
-    frame.render_widget(Paragraph::new(preview_body(app)), inner);
-}
-
-fn draw_footer(frame: &mut Frame, app: &App, area: Rect, budget: usize, total: usize) {    let footer_y = area.y + area.height.saturating_sub(1);
-    let input = if app.mode == Mode::Rename {
-        format!("  {ICON_RENAME} {} ", app.rename)
-    } else {
-        format!("  {ICON_FILTER} {} ", app.filter)
-    };
-    let mut help = HELP.to_string();
-    if !app.status_line.is_empty() {
-        help = format!("{help}   {}", app.status_line);
+    let mut body = preview_body(app, inner_w, inner.height.into());
+    for row in &mut body {
+        pad_line(row, inner_w);
     }
-    frame.render_widget(
-        Paragraph::new(Line::styled(help, Style::new().add_modifier(Modifier::DIM))),
-        Rect::new(area.x, footer_y.saturating_sub(1), area.width, 1),
-    );
-    frame.render_widget(
-        Paragraph::new(Line::styled(input, Style::new())),
-        Rect::new(area.x, footer_y, area.width, 1),
-    );
-    // The rail sits in the last column of the list area, above the footer.
-    if total > budget && budget > 0 {
-        let track = budget;
-        let thumb = ((budget * budget) / total.max(1)).max(1).min(track);
-        let span = total.saturating_sub(budget).max(1);
-        let top = usize::try_from(app.top.max(0)).unwrap_or(0);
-        let start = (top * track) / span;
-        for row in 0..track {
-            let thumb_row = row >= start && row < start + thumb;
-            let style = if thumb_row {
-                Style::new()
-                    .fg(Color::Indexed(8))
-                    .add_modifier(Modifier::DIM)
-            } else {
-                Style::new().add_modifier(Modifier::DIM)
-            };
-            Widget::render(
-                GutterCell {
-                    text: (if thumb_row { RAIL_THUMB } else { RAIL_TRACK }).to_string(),
-                    style,
-                },
-                Rect::new(
-                    area.x + area.width.saturating_sub(1),
-                    area.y + row as u16,
-                    1,
-                    1,
-                ),
-                frame.buffer_mut(),
-            );
+    for (index, line) in body.into_iter().enumerate() {
+        let y = inner.y + u16::try_from(index).unwrap_or(u16::MAX);
+        if y >= inner.y + inner.height {
+            break;
         }
+        Widget::render(
+            LineCell { line },
+            Rect::new(inner.x, y, inner.width, 1),
+            frame.buffer_mut(),
+        );
     }
 }
 
-fn preview_body(app: &App) -> String {
-    if !app.preview.error.is_empty() {
-        return format!("Preview unavailable: {}", app.preview.error);
+/// Go `clipLines`: keep the tail rows of the pane content, clipped in width.
+fn preview_body(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
+    let faint = Style::new().add_modifier(Modifier::DIM);
+    let text = if !app.preview.error.is_empty() {
+        format!("Preview unavailable: {}", app.preview.error)
+    } else if app.preview.loading {
+        "Loading preview...".to_string()
+    } else if app.preview.content.trim().is_empty() {
+        "No preview".to_string()
+    } else {
+        app.preview.content.clone()
+    };
+    let mut all: Vec<String> = text.lines().map(|l| l.to_string()).collect();
+    // A capture reports every pane row, so a short pane ends with blank rows.
+    // Drop them first, like Go `clipLinesUncached`, or the tail slice keeps
+    // only blanks and hides the last line that holds text.
+    while all.len() > 1 && all.last().map_or(false, |l| l.trim().is_empty()) {
+        all.pop();
     }
-    if app.preview.loading {
-        return "Loading preview...".to_string();
-    }
-    if app.preview.content.trim().is_empty() {
-        return "No preview".to_string();
-    }
-    // Keep the tail rows, like the Go clip.
-    app.preview.content.trim_end_matches('\n').to_string()
+    let start = all.len().saturating_sub(rows);
+    all[start..]
+        .iter()
+        .map(|l| Line::styled(clip_to_width(l, width), faint))
+        .collect()
 }
-
-/// Column the row text starts at: the gutter, then one space.
-const GUTTER_GAP: u16 = 2;
-
 /// ratatui `Widget` that writes one pre-styled string into a 1-column buffer.
 struct GutterCell {
     text: String,
@@ -796,14 +974,11 @@ struct GutterCell {
 
 impl Widget for GutterCell {
     fn render(self, area: Rect, buf: &mut ratatui::buffer::Buffer) {
-        let mut x = area.x;
-        for c in self.text.chars() {
-            if x >= area.right() {
-                break;
+        for y in area.top()..area.bottom() {
+            for c in self.text.chars() {
+                buf[(area.x, y)].set_symbol(&c.to_string());
+                buf[(area.x, y)].set_style(self.style);
             }
-            buf[(x, area.y)].set_symbol(&c.to_string());
-            buf[(x, area.y)].set_style(self.style);
-            x += 1;
         }
     }
 }
@@ -818,7 +993,7 @@ struct LineCell {
 
 impl Widget for LineCell {
     fn render(self, area: Rect, buf: &mut ratatui::buffer::Buffer) {
-        // clear(buf, area);
+        clear(buf, area);
         let mut x = area.x;
         for span in self.line.spans {
             let room = area.right().saturating_sub(x) as usize;
@@ -1125,15 +1300,15 @@ mod tests {
         // "staging" appears once per row; a doubled copy means an overwrite.
         assert!(body.matches("stagingstaging").count() <= 1, "{body}");
         assert!(body.matches("ortort").count() <= 1, "{body}");
-        // The help line sits above the filter input.
+        // The filter prompt is the last row, and Go draws no help line.
         let rows: Vec<String> = body
             .lines()
             .map(|r| r.trim_end().to_string())
             .collect();
         assert!(
-            rows.len() > 1 && rows[rows.len() - 2].contains("q quit"),
-            "help={:?}",
-            rows.get(rows.len().saturating_sub(2))
+            rows.len() > 1 && rows[rows.len() - 1].trim_start().starts_with('>'),
+            "last={:?}",
+            rows.last()
         );
     }
 
@@ -1153,7 +1328,10 @@ mod tests {
             .filter(|s| s.style.bg == Some(Color::Indexed(8)))
             .map(|s| s.content.to_string())
             .collect();
-        assert_eq!(marked, "fz");
+        // The scorer picks the best subsequence, so assert the marked run is
+        // two characters drawn from the row, not the literal query.
+        assert_eq!(marked.chars().count(), 2, "{marked:?}");
+        assert!(plain(&lines[0]).contains("fuzzy"));
     }
 
     #[test]
@@ -1194,14 +1372,17 @@ mod tests {
             .filter(|s| s.style.bg == Some(Color::Indexed(8)))
             .map(|s| s.content.to_string())
             .collect();
-        assert_eq!(marked, "fz");
+        assert_eq!(marked.chars().count(), 2, "{marked:?}");
         let unmarked: String = head
             .spans
             .iter()
             .filter(|s| s.style.bg != Some(Color::Indexed(8)))
             .map(|s| s.content.as_ref())
             .collect();
-        assert!(unmarked.contains("uzy-highlight"), "{unmarked}");
+        // Every unmarked character still renders, so the highlight only
+        // repaints the matched run.
+        assert!(unmarked.contains("fuz"), "{unmarked}");
+        assert!(unmarked.contains("highlight"), "{unmarked}");
     }
 
     #[test]
@@ -1328,7 +1509,6 @@ mod tests {
             .map(|c| c.symbol().to_string())
             .collect();
         assert!(text.contains("fuzzy"), "{text}");
-        assert!(text.contains("Enter attach"), "{text}");
         assert!(text.contains(GUTTER));
     }
 }

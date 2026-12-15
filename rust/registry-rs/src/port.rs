@@ -499,12 +499,61 @@ pub fn sanitize(
         }
         kept = still_kept;
     }
-    let _ = DEFAULT_AGENT;
+
+    // Go's `HasAgent` prune: only names the config lists can match, so an
+    // unknown agent never resolves and its row goes.
+    let mut with_agent: Vec<Session> = Vec::new();
+    for session in kept {
+        let agent = session.agent.trim();
+        let agent = if agent.is_empty() { DEFAULT_AGENT } else { agent };
+        if is_configured_agent(agent) {
+            with_agent.push(session);
+        } else {
+            removed.push(prune_reason(session, "agent not running in pane"));
+        }
+    }
+    kept = with_agent;
 
     Ok(json!([
         Value::Array(kept.iter().map(session_to_value).collect()),
         Value::Array(removed),
     ]))
+}
+
+/// Go `config.IsAgent`: read the agents list straight from the config file.
+/// `registry-rs` cannot depend on `config-rs`, because `debug-rs` includes this
+/// file through a `#[path]` attribute and would lose the dependency.
+fn is_configured_agent(name: &str) -> bool {
+    let mut paths: Vec<String> = Vec::new();
+    if let Ok(p) = std::env::var("AGENT_SESH_CONFIG") {
+        let p = p.trim().to_string();
+        if !p.is_empty() {
+            paths.push(p);
+        }
+    }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        let xdg = xdg.trim().to_string();
+        if !xdg.is_empty() {
+            paths.push(format!("{xdg}/agent-sesh/config.json"));
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        paths.push(format!("{home}/.config/agent-sesh/config.json"));
+    }
+    let path = paths
+        .into_iter()
+        .find(|p| std::fs::metadata(p).map_or(false, |st| st.is_file()));
+    let Some(path) = path else {
+        return name == DEFAULT_AGENT;
+    };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return name == DEFAULT_AGENT;
+    };
+    let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+    match parsed.get("agents").and_then(Value::as_array) {
+        Some(items) => items.iter().any(|v| v.as_str() == Some(name)),
+        None => name == DEFAULT_AGENT,
+    }
 }
 
 fn prune_reason(session: Session, reason: &str) -> Value {

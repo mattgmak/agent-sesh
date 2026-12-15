@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "sessions": [
+    {
+      "id": "golden-a",
+      "title": "Golden alpha",
+      "pi_session_name": "golden-alpha",
+      "tmux_session": "gold",
+      "tmux_window": "1",
+      "tmux_pane": "1",
+      "tmux_target": "__PANE_A__",
+      "agent": "pi",
+      "model": "deepseek-v4.1-flash-staging",
+      "branch": "golden-alpha-branch",
+      "cwd": "/home/agent/drpom/mono/mono.golden-alpha",
+      "status": "working",
+      "last_prompt": "golden alpha prompt text",
+      "updated_at": "2026-12-15T11:58:00Z",
+      "created_at": "2026-12-15T11:00:00Z"
+    },
+    {
+      "id": "golden-b",
+      "title": "Golden beta",
+      "pi_session_name": "golden-beta",
+      "tmux_session": "gold",
+      "tmux_window": "2",
+      "tmux_pane": "2",
+      "tmux_target": "__PANE_B__",
+      "agent": "pi",
+      "model": "opus",
+      "branch": "main",
+      "cwd": "/home/agent/drpom/mono",
+      "status": "idle",
+      "last_prompt": "golden beta prompt",
+      "updated_at": "2026-12-15T11:59:00Z",
+      "created_at": "2026-12-15T11:00:00Z"
+    },
+    {
+      "id": "golden-c",
+      "title": "Golden gamma",
+      "pi_session_name": "golden-gamma",
+      "tmux_session": "gold",
+      "tmux_window": "3",
+      "tmux_pane": "3",
+      "tmux_target": "__PANE_C__",
+      "agent": "claude",
+      "model": "sonnet",
+      "branch": "golden/gamma",
+      "cwd": "/home/agent/drpom/mono/mono.golden-gamma",
+      "status": "halted",
+      "last_prompt": "golden gamma prompt",
+      "updated_at": "2026-12-15T11:57:00Z",
+      "created_at": "2026-12-15T11:00:00Z"
+    }
+  ]
+}

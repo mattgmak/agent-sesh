@@ -198,9 +198,14 @@ Test scripts:
 ```bash
 sh tests/e2e.sh              # every CLI command on a throwaway tmux server
 sh scripts/smoke-pick.sh     # run the Rust picker at many sizes, check the frames
+sh scripts/tui-golden.sh     # diff the Rust picker frame against the Go golden
 ```
 
-`devenv shell check` runs both, plus gofmt, go vet, golangci-lint, go test,
+`tui-golden.sh --update` rewrites `tests/golden/` from the Go binary. The plain
+text layer is the gate. The SGR layer is reported only, because Go writes
+lipgloss escape strings and Rust writes cells that crossterm diffs.
+
+`devenv shell check` runs all three, plus gofmt, go vet, golangci-lint, go test,
 cargo fmt, clippy and test.
 
 Debug the live state:

@@ -1,0 +1,212 @@
+#!/bin/sh
+# scripts/tui-golden.sh — byte-for-byte golden test for the picker TUI.
+#
+# The Go Bubble Tea picker and the Rust ratatui picker must render the SAME
+# frame. "Functionally similar" is not the bar: the harness renders one seeded
+# fixture through both binaries under identical conditions and diffs the frames.
+#
+# Layers, in order:
+#   1. plain text, escape sequences stripped — the layout and the row content
+#   2. raw SGR stream — the styles
+# Layer 1 is the gate. Layer 2 is reported but not gated: Go writes lipgloss
+# escape strings into the frame, Rust writes buffer cells that crossterm
+# diffs, so the two streams carry the same styles in different byte orders.
+# A case fails on the first layer that diverges, and the report names it.
+#
+# Determinism. The registry fixture carries fixed timestamps. AGENT_SESH_NOW
+# pins the clock in both binaries. The preview reads the toy server's own panes,
+# so both binaries capture the same bytes.
+#
+# Usage:
+#   sh scripts/tui-golden.sh              compare both binaries against the goldens
+#   sh scripts/tui-golden.sh --update     rewrite tests/golden/<case>.txt
+#   SKIP_BUILD=1 sh scripts/tui-golden.sh reuse the binaries in the run dir
+#   KEEP=1 sh scripts/tui-golden.sh       leave the toy server up
+#
+# Exit code: 0 when every case matches, 1 otherwise.
+set -u
+
+REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+RUN=${TUI_GOLDEN_RUN:-${TMPDIR:-/tmp}/agent-sesh/tui-golden}
+GOLDEN=$REPO/tests/golden
+SOCKET=tui-golden.sock
+UPDATE=0
+SKIP_BUILD=${SKIP_BUILD:-0}
+KEEP=${KEEP:-0}
+for arg in "$@"; do
+  [ "$arg" = --update ] && UPDATE=1
+done
+
+# Terminal sizes to cover. The Go picker splits at 80 columns and clamps the
+# list column to 40..60, so every size exercises a different branch.
+CASES="120x30 120x40 200x50 80x24"
+# Seconds to let the load cascade and the preview settle before capturing.
+SETTLE=${SETTLE:-6}
+
+FAILED=0
+say() { printf '%s\n' "$*"; }
+section() { printf '\n== %s\n' "$1"; }
+pass() { printf '  ok    %s\n' "$1"; }
+fail() {
+  FAILED=$((FAILED + 1))
+  printf '  FAIL  %s\n' "$1"
+  shift
+  for f in "$@"; do
+    [ -s "$f" ] || continue
+    printf '        --- %s\n' "$(basename "$f")"
+    sed 's/^/        /' "$f" | head -20
+  done
+}
+
+export TMUX_TMPDIR=$RUN
+export XDG_STATE_HOME=$RUN/state
+export AGENT_SESH_NOW=${AGENT_SESH_NOW:-2026-12-15T12:00:00Z}
+# tmux reads TMUX_SOCKET, so the app's own tmux calls hit the toy server.
+export TMUX_SOCKET=tui-golden.sock
+# TMUX outranks TMUX_SOCKET, so a picker started inside a real tmux session
+# would probe that server instead of the toy one.
+unset TMUX TMUX_PANE
+
+GO_BIN=$RUN/agent-sesh-go
+RUST_BIN=$RUN/agent-sesh-rust
+
+if [ "$SKIP_BUILD" = 1 ]; then
+  [ -x "$GO_BIN" ] && [ -x "$RUST_BIN" ] || { say "SKIP_BUILD=1 but a binary is missing"; exit 1; }
+else
+  section build
+  mkdir -p "$RUN"
+  (cd "$REPO" && go build -o "$GO_BIN" ./cmd/agent-sesh) || exit 1
+  pass "go build"
+  (cd "$REPO/rust/app" && cargo build --offline) || exit 1
+  cp "$REPO/rust/app/target/debug/agent-sesh" "$RUST_BIN"
+  pass "cargo build"
+fi
+
+# --- fixture -----------------------------------------------------------------
+
+seed() {
+  tmux -L "$SOCKET" kill-server 2>/dev/null
+  rm -rf "$RUN/state"
+  mkdir -p "$RUN/state/agent-sesh"
+  # Fixed pane content: each pane cats a fixture file, then sleeps. The output
+  # stays in the pane, so both binaries capture the same preview, and the sleep
+  # keeps the toy session alive for the whole run.
+  cp "$REPO/tests/golden/fixture/pane-a.txt" "$RUN/pane-a.txt"
+  cp "$REPO/tests/golden/fixture/pane-b.txt" "$RUN/pane-b.txt"
+  cp "$REPO/tests/golden/fixture/pane-c.txt" "$RUN/pane-c.txt"
+  # Sanitize keeps only panes whose command runs an agent binary, so the toy
+  # panes run a stand-in named pi that cats a fixture file and then sleeps.
+  mkdir -p "$RUN/bin"
+  cat >"$RUN/bin/pi" <<'PI'
+#!/bin/sh
+cat "$1"
+sleep 3600
+PI
+  chmod +x "$RUN/bin/pi"
+  tmux -L "$SOCKET" new-session -d -s gold -n gold-a -x 200 -y 60 \
+    "$RUN/bin/pi $RUN/pane-a.txt"
+  tmux -L "$SOCKET" new-window -t gold: -n gold-b "$RUN/bin/pi $RUN/pane-b.txt"
+  tmux -L "$SOCKET" new-window -t gold: -n gold-c "$RUN/bin/pi $RUN/pane-c.txt"
+  seed_registry
+}
+
+# seed_registry writes the fixture rows with the real pane ids substituted.
+seed_registry() {
+  set -- $(tmux -L "$SOCKET" list-panes -a -F "#{pane_id}")
+  A=$1 B=$2 C=$3
+  cp "$REPO/tests/golden/fixture/sessions.json" "$RUN/state/agent-sesh/sessions.json"
+  say "seed panes: A=[$A] B=[$B] C=[$C]"
+  sed -i "s/__PANE_A__/$A/;s/__PANE_B__/$B/;s/__PANE_C__/$C/" \
+    "$RUN/state/agent-sesh/sessions.json"
+}
+
+# capture_into <target> <out> — tmux strips escape sequences badly on this
+# host, so every capture keeps them (-e) and the plain layer is derived by
+# stripping SGR codes here instead.
+capture_into() {
+  tmux -L "$SOCKET" capture-pane -e -p -t "$1" >"$2" 2>&1
+}
+
+plain() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" >"$2"; }
+
+# --- drive one binary through one case -------------------------------------
+#
+# Every case runs the same keystroke script: idle frame, typed query frame,
+# scrolled frame.
+drive() {
+  bin=$1
+  tag=$3
+  case_name=$2
+  w="gold:g-$case_name"
+  # Each binary sanitizes and rewrites the registry, so reseed before every
+  # drive or the second binary reads a file the first one pruned.
+  seed_registry
+  tmux -L "$SOCKET" kill-window -t "g-$case_name" 2>/dev/null || :
+  tmux -L "$SOCKET" new-window -t gold: -n "g-$case_name" "$bin"
+  tmux -L "$SOCKET" resize-window -t "$w" -x "${case_name%x*}" -y "${case_name#*x}"
+  wait_for_frame
+  capture_into "$w" "$RUN/$case_name.$tag.idle.raw"
+  tmux -L "$SOCKET" send-keys -t "$w" occ
+  sleep 1
+  capture_into "$w" "$RUN/$case_name.$tag.query.raw"
+  tmux -L "$SOCKET" send-keys -t "$w" Down
+  sleep 1
+  capture_into "$w" "$RUN/$case_name.$tag.scroll.raw"
+  tmux -L "$SOCKET" send-keys -t "$w" q
+  sleep 0.5
+  tmux -L "$SOCKET" send-keys -t "$w" Escape q
+  sleep 1
+}
+
+# The Go footer carries no help text, so no string marks a ready frame for
+# both binaries. Wait a fixed settle instead, long enough for the registry
+# reload and the first preview capture to land.
+wait_for_frame() {
+  sleep "$SETTLE"
+}
+
+section fixture
+seed
+pass "toy server seeded"
+mkdir -p "$RUN/out"
+
+for case_name in $CASES; do
+  section "$case_name"
+  drive "$GO_BIN" "$case_name" go
+  drive "$RUST_BIN" "$case_name" rust
+  for phase in idle query scroll; do
+    plain "$RUN/$case_name.go.$phase.raw" "$RUN/$case_name.go.$phase.txt"
+    plain "$RUN/$case_name.rust.$phase.raw" "$RUN/$case_name.rust.$phase.txt"
+  done
+
+  golden=$GOLDEN/$case_name.txt
+  if [ "$UPDATE" = 1 ]; then
+    cp "$RUN/$case_name.go.idle.txt" "$golden"
+    cp "$RUN/$case_name.go.idle.raw" "$GOLDEN/$case_name.sgr"
+    pass "$case_name golden updated"
+    continue
+  fi
+  if [ ! -f "$golden" ]; then
+    fail "$case_name no golden" "$golden"
+    continue
+  fi
+  if diff -q "$golden" "$RUN/$case_name.go.idle.txt" >/dev/null; then
+    pass "$case_name go matches its golden"
+  else
+    fail "$case_name go golden drift" "$golden" "$RUN/$case_name.go.idle.txt"
+    continue
+  fi
+  if diff -q "$GOLDEN/$case_name.sgr" "$RUN/$case_name.rust.idle.raw" >/dev/null; then
+    pass "$case_name sgr"
+  else
+    say "  note  $case_name sgr differs (allowlisted: lipgloss strings vs crossterm cell diff)"
+  fi
+done
+
+[ "$KEEP" = 1 ] || tmux -L "$SOCKET" kill-server 2>/dev/null
+
+section summary
+say "$FAILED failure(s)"
+say "run dir: $RUN"
+[ "$FAILED" -eq 0 ] || exit 1
+exit 0

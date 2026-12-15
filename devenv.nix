@@ -98,6 +98,11 @@
       sh scripts/smoke-pick.sh
       echo "ok"
 
+      # The golden harness drives both binaries, so it needs a built Go one.
+      echo "=== tui-golden ==="
+      sh scripts/tui-golden.sh
+      echo "ok"
+
       echo "All checks passed."
     '';
   };

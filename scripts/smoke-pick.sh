@@ -174,10 +174,10 @@ for size in $SIZES; do
     fail "$size row text garbled"
   fi
 
-  # The help footer must sit on the second-to-last row, not the last one.
-  awk 'NF' "$CAPTURE" | tail -2 | head -1 | grep -q 'q quit' \
-    && pass "$size help row" \
-    || fail "$size help row"
+  # The filter prompt is the last row; Go draws no help line above it.
+  tail -1 "$CAPTURE" | grep -q '^ *> ' \
+    && pass "$size filter row" \
+    || fail "$size filter row"
   "$TMOUX_BIN" -L "$TMOUX_SOCKET" kill-session -t "$SESSION" 2>/dev/null
 done
 
