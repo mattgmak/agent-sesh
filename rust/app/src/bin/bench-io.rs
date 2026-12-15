@@ -67,13 +67,15 @@ fn main() {
     for case in CASES {
         match *case {
             "parse_target" => measure("parse_target", min, |i| {
-                let kind = tmux_rs::port::parse_target(black_box(targets[i % targets.len()].to_string()))
-                    .map(|v| v.get(0).and_then(serde_json::Value::as_u64).unwrap_or(0))
-                    .unwrap_or(0);
+                let kind =
+                    tmux_rs::port::parse_target(black_box(targets[i % targets.len()].to_string()))
+                        .map(|v| v.get(0).and_then(serde_json::Value::as_u64).unwrap_or(0))
+                        .unwrap_or(0);
                 black_box(kind);
             }),
             "capture_pane" => measure("capture_pane", min, |_| {
-                let out = tmux_rs::port::capture_pane(black_box(pane.clone()), 0).unwrap_or_default();
+                let out =
+                    tmux_rs::port::capture_pane(black_box(pane.clone()), 0).unwrap_or_default();
                 black_box(out.len());
             }),
             "list_pane_ids" => measure("list_pane_ids", min, |_| {
@@ -82,7 +84,8 @@ fn main() {
                 black_box(ids.len());
             }),
             "resolve_target" => measure("resolve_target", min, |_| {
-                let target = picker_rs::port::resolve_target(black_box("golden-a".to_string())).unwrap_or_default();
+                let target = picker_rs::port::resolve_target(black_box("golden-a".to_string()))
+                    .unwrap_or_default();
                 black_box(target);
             }),
             "list_pipeline" => measure("list_pipeline", min, |_| {
@@ -99,16 +102,20 @@ fn main() {
                 black_box(n);
             }
             "tmux_raw_list_panes" => measure("tmux_raw_list_panes", min, |_| {
-                black_box(std::process::Command::new("tmux")
-                    .args(["list-panes", "-a", "-F", "#{pane_id}"])
-                    .output()
-                    .ok());
+                black_box(
+                    std::process::Command::new("tmux")
+                        .args(["list-panes", "-a", "-F", "#{pane_id}"])
+                        .output()
+                        .ok(),
+                );
             }),
             _ => measure("tmux_raw_capture_pane", min, |_| {
-                black_box(std::process::Command::new("tmux")
-                    .args(["capture-pane", "-e", "-p", "-t", &pane])
-                    .output()
-                    .ok());
+                black_box(
+                    std::process::Command::new("tmux")
+                        .args(["capture-pane", "-e", "-p", "-t", &pane])
+                        .output()
+                        .ok(),
+                );
             }),
         }
     }

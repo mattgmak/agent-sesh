@@ -505,7 +505,11 @@ pub fn sanitize(
     let mut with_agent: Vec<Session> = Vec::new();
     for session in kept {
         let agent = session.agent.trim();
-        let agent = if agent.is_empty() { DEFAULT_AGENT } else { agent };
+        let agent = if agent.is_empty() {
+            DEFAULT_AGENT
+        } else {
+            agent
+        };
         if is_configured_agent(agent) {
             with_agent.push(session);
         } else {

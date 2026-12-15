@@ -9,7 +9,7 @@
 // `(session, query, width)`, so the row renderer and the geometry are unit tested.
 
 use std::io::{IsTerminal, Write};
-use std::sync::{mpsc, Mutex};
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -117,7 +117,9 @@ fn preview_content_key(content: &str) -> u64 {
 }
 
 fn cached_preview(target: &str) -> (String, u64) {
-    let cache = PREVIEW_CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let cache = PREVIEW_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if cache.valid && cache.target == target {
         (cache.content.clone(), cache.key)
     } else {
@@ -126,7 +128,9 @@ fn cached_preview(target: &str) -> (String, u64) {
 }
 
 fn store_preview_capture(target: &str, content: &str) {
-    let mut cache = PREVIEW_CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut cache = PREVIEW_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     cache.target = target.to_string();
     cache.key = preview_content_key(content);
     cache.content = content.to_string();
@@ -223,7 +227,8 @@ impl App {
 
     /// Refilter and reset the scroll offset.
     pub fn reconcile(&mut self) {
-        self.visible = crate::fuzzy::filter(self.sessions.iter().map(|s| haystack(s)), &self.filter);
+        self.visible =
+            crate::fuzzy::filter(self.sessions.iter().map(|s| haystack(s)), &self.filter);
         self.clamp_cursor();
         self.top = 0;
         self.schedule_preview(PreviewSchedule::Normal);
@@ -243,11 +248,7 @@ impl App {
 
     /// The split gate the schedule reads. Go `splitActive` on `m.width`.
     fn split_active(&self) -> bool {
-        split_active(
-            self.size.0.into(),
-            self.size.1,
-            self.visible.len(),
-        )
+        split_active(self.size.0.into(), self.size.1, self.visible.len())
     }
 
     fn schedule_preview(&mut self, mode: PreviewSchedule) {
@@ -687,7 +688,8 @@ pub fn highlight_style(base: Style, profile: Profile) -> Style {
     if profile == Profile::Ascii {
         return base;
     }
-    base.add_modifier(Modifier::BOLD).bg(palette_color(HIGHLIGHT_BG, profile))
+    base.add_modifier(Modifier::BOLD)
+        .bg(palette_color(HIGHLIGHT_BG, profile))
 }
 
 /// Style of the status marker at the head of a row.
@@ -863,7 +865,10 @@ fn wrap_pieces(pieces: Vec<Piece>, width: usize) -> Vec<Vec<Cell>> {
                         cut.iter().map(|c| c.c).collect::<String>().as_str(),
                     );
                     used += SEP;
-                    current.push(Cell { c: ' ', style: Style::new() });
+                    current.push(Cell {
+                        c: ' ',
+                        style: Style::new(),
+                    });
                     current.extend(cut);
                     widths[0] = used + w;
                     used += w;
@@ -882,7 +887,10 @@ fn wrap_pieces(pieces: Vec<Piece>, width: usize) -> Vec<Vec<Cell>> {
         }
         if !widths.is_empty() {
             used += SEP;
-            current.push(Cell { c: ' ', style: Style::new() });
+            current.push(Cell {
+                c: ' ',
+                style: Style::new(),
+            });
         }
         used += p.width;
         widths.push(p.width);
@@ -927,8 +935,10 @@ pub fn row_lines(
             is_status: false,
         });
     }
-    let mut lines: Vec<Line<'static>> =
-        wrap_pieces(pieces, width).into_iter().map(cells_to_line).collect();
+    let mut lines: Vec<Line<'static>> = wrap_pieces(pieces, width)
+        .into_iter()
+        .map(cells_to_line)
+        .collect();
 
     let prompt = crate::port::prompt_text(session);
     let prompt_text = format!("{} {}", crate::port::ICON_PROMPT, prompt);
@@ -970,11 +980,7 @@ const GUTTER_GAP: usize = 2;
 
 /// Display width of one line, counting every span.
 fn line_text(line: &Line) -> String {
-    line
-        .spans
-        .iter()
-        .map(|s| s.content.to_string())
-        .collect()
+    line.spans.iter().map(|s| s.content.to_string()).collect()
 }
 
 /// Pad one line to `width` columns with plain spaces, like lipgloss `Width`.
@@ -1051,10 +1057,7 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
     // Bottom-anchor the window, then pull it back when the cursor leaves it.
     let mut start = all_rows.len().saturating_sub(visible);
     let cursor_start = entry_rows.get(app.cursor).map(|r| r.0).unwrap_or(0);
-    let cursor_end = entry_rows
-        .get(app.cursor)
-        .map(|r| r.0 + r.1)
-        .unwrap_or(0);
+    let cursor_end = entry_rows.get(app.cursor).map(|r| r.0 + r.1).unwrap_or(0);
     if cursor_start < start {
         start = cursor_start;
     }
@@ -1072,7 +1075,8 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
     for (index, line) in window.iter_mut().enumerate() {
         let used = crate::width::str_width(line_text(line).as_str());
         if used + 1 < line_width {
-            line.spans.push(Span::raw(" ".repeat(line_width - 1 - used)));
+            line.spans
+                .push(Span::raw(" ".repeat(line_width - 1 - used)));
         }
         line.spans
             .push(Span::styled(rail[index].0.clone(), rail[index].1));
@@ -1330,7 +1334,12 @@ fn preview_body(app: &App, width: usize, rows: usize) -> (Vec<String>, bool) {
 }
 
 /// Drop the trailing blank rows a capture reports, then keep the tail.
-fn preview_tail(mut all: Vec<String>, width: usize, rows: usize, faint: bool) -> (Vec<String>, bool) {
+fn preview_tail(
+    mut all: Vec<String>,
+    width: usize,
+    rows: usize,
+    faint: bool,
+) -> (Vec<String>, bool) {
     // A capture reports every pane row, so a short pane ends with blank rows.
     // Drop them first, like Go `clipLinesUncached`, or the tail slice keeps
     // only blanks and hides the last line that holds text.
@@ -1702,10 +1711,7 @@ mod tests {
         assert!(body.matches("stagingstaging").count() <= 1, "{body}");
         assert!(body.matches("ortort").count() <= 1, "{body}");
         // The filter prompt is the last row, and Go draws no help line.
-        let rows: Vec<String> = body
-            .lines()
-            .map(|r| r.trim_end().to_string())
-            .collect();
+        let rows: Vec<String> = body.lines().map(|r| r.trim_end().to_string()).collect();
         assert!(
             rows.len() > 1 && rows[rows.len() - 1].trim_start().starts_with('>'),
             "last={:?}",
@@ -1756,7 +1762,10 @@ mod tests {
         let lines = row_lines(&session(), "", 120, Profile::Ansi256);
         assert!(lines.len() >= 2, "{}", lines.len());
         let head = plain(&lines[0]);
-        assert!(head.starts_with(crate::port::status_icon("working")), "{head}");
+        assert!(
+            head.starts_with(crate::port::status_icon("working")),
+            "{head}"
+        );
         assert!(head.contains("picker-port"));
         assert!(head.contains("pi-work"));
         assert!(head.contains("3.2"), "{head}");
@@ -1984,7 +1993,12 @@ mod sgr {
         let cells = super::preview_cells(line, 40);
         let text: String = cells.iter().map(|(c, _)| *c).collect();
         assert_eq!(text.trim_end(), "beta tail", "{text:?}");
-        assert_eq!(cells[0].1.fg, Some(Color::Indexed(208)), "{:#?}", cells[0].1);
+        assert_eq!(
+            cells[0].1.fg,
+            Some(Color::Indexed(208)),
+            "{:#?}",
+            cells[0].1
+        );
         assert!(cells[0].1.add_modifier.contains(Modifier::BOLD));
         assert_eq!(cells[5].1.fg, None, "{:#?}", cells[5].1);
     }
@@ -1998,16 +2012,17 @@ mod sgr {
         sgr_apply(&mut style, "\u{1b}[1;38;2;175;95;255m");
         assert_eq!(style.fg, Some(Color::Rgb(175, 95, 255)), "{style:#?}");
         let mut terminal = Terminal::new(TestBackend::new(16, 1)).unwrap();
-        terminal.draw(|frame| {
-            Widget::render(
-                LineCell {
-                    line: cells_to_line(vec![Cell { c: 'x', style }]),
-                },
-                Rect::new(0, 0, 16, 1),
-                frame.buffer_mut(),
-            );
-        })
-        .unwrap();
+        terminal
+            .draw(|frame| {
+                Widget::render(
+                    LineCell {
+                        line: cells_to_line(vec![Cell { c: 'x', style }]),
+                    },
+                    Rect::new(0, 0, 16, 1),
+                    frame.buffer_mut(),
+                );
+            })
+            .unwrap();
         assert_eq!(
             terminal.backend().buffer()[(0, 0)].fg,
             Color::Rgb(175, 95, 255)
@@ -2116,7 +2131,10 @@ mod schedule {
         app.cursor = 0;
         app.schedule_preview(PreviewSchedule::Navigate);
         assert_eq!(app.preview.pending, "%1", "still one capture in flight");
-        assert!(app.preview.navigate_at.is_none(), "nothing queued behind it");
+        assert!(
+            app.preview.navigate_at.is_none(),
+            "nothing queued behind it"
+        );
     }
 
     /// A navigate schedules the capture 200 ms out instead of running it now.
