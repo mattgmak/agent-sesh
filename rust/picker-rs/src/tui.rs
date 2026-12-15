@@ -924,26 +924,135 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, col
         u16::try_from(inner_w.min(room)).unwrap_or(1),
         area.height,
     );
-    let mut body = preview_body(app, inner_w, inner.height.into());
-    for row in &mut body {
-        pad_line(row, inner_w);
-    }
-    for (index, line) in body.into_iter().enumerate() {
+    let (body, faint) = preview_body(app, inner_w, inner.height.into());
+    let buf = frame.buffer_mut();
+    clear(buf, inner);
+    for (index, line) in body.iter().enumerate() {
         let y = inner.y + u16::try_from(index).unwrap_or(u16::MAX);
         if y >= inner.y + inner.height {
             break;
         }
-        Widget::render(
-            LineCell { line },
-            Rect::new(inner.x, y, inner.width, 1),
-            frame.buffer_mut(),
-        );
+        let mut cells = preview_cells(line, inner_w);
+        if faint {
+            for (_, style) in &mut cells {
+                *style = style.add_modifier(Modifier::DIM);
+            }
+        }
+        for (x, (symbol, style)) in cells.into_iter().enumerate() {
+            let cell = &mut buf[(inner.x + u16::try_from(x).unwrap_or(0), y)];
+            cell.set_symbol(&symbol.to_string());
+            cell.set_style(style);
+        }
     }
 }
 
-/// Go `clipLines`: keep the tail rows of the pane content, clipped in width.
-fn preview_body(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
-    let faint = Style::new().add_modifier(Modifier::DIM);
+/// One preview cell: the glyph and the style a terminal gives it.
+type PreviewCell = (char, Style);
+
+/// Turn one captured line into styled cells. `capture-pane -e` embeds SGR and
+/// Go forwards it to the terminal, so the preview shows the pane's real colors
+/// instead of the escape text.
+fn preview_cells(line: &str, width: usize) -> Vec<PreviewCell> {
+    let clipped = port::truncate_ansi(line, width.try_into().unwrap_or(1));
+    let mut cells: Vec<PreviewCell> = Vec::new();
+    let mut style = Style::new();
+    let mut rest = clipped.as_str();
+    while !rest.is_empty() {
+        if rest.starts_with('\x1b') {
+            let end = rest.find('m').unwrap_or(0);
+            sgr_apply(&mut style, &rest[..=end.min(rest.len() - 1)]);
+            rest = &rest[(end + 1).min(rest.len())..];
+            continue;
+        }
+        let c = rest.chars().next().unwrap_or(' ');
+        let wide = UnicodeWidthChar::width(c).unwrap_or(1) > 1;
+        cells.push((c, style));
+        if wide {
+            cells.push((' ', style));
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    cells.truncate(width);
+    while cells.len() < width {
+        cells.push((' ', Style::new()));
+    }
+    cells
+}
+
+/// Apply one SGR sequence. Covers the codes `capture-pane -e` emits.
+fn sgr_apply(style: &mut Style, seq: &str) {
+    let body = seq.trim_start_matches("\x1b[").trim_end_matches('m');
+    let params: Vec<&str> = body.split(';').collect();
+    let mut index = 0;
+    while index < params.len() {
+        let code = params[index].trim().parse::<u16>().unwrap_or(0);
+        match code {
+            0 => *style = Style::new(),
+            1 => *style = style.add_modifier(Modifier::BOLD),
+            2 => *style = style.add_modifier(Modifier::DIM),
+            3 => *style = style.add_modifier(Modifier::ITALIC),
+            4 => *style = style.add_modifier(Modifier::UNDERLINED),
+            7 => *style = style.add_modifier(Modifier::REVERSED),
+            9 => *style = style.add_modifier(Modifier::CROSSED_OUT),
+            22 => {
+                *style = style.remove_modifier(Modifier::BOLD | Modifier::DIM);
+            }
+            23 => *style = style.remove_modifier(Modifier::ITALIC),
+            24 => *style = style.remove_modifier(Modifier::UNDERLINED),
+            27 => *style = style.remove_modifier(Modifier::REVERSED),
+            29 => *style = style.remove_modifier(Modifier::CROSSED_OUT),
+            38 | 48 => {
+                let (foreground, tail) = sgr_color(&params[index + 1..]);
+                if foreground.is_some() {
+                    if code == 38 {
+                        style.fg = foreground;
+                    } else {
+                        style.bg = foreground;
+                    }
+                }
+                index += tail;
+            }
+            39 => style.fg = Some(Color::Reset),
+            49 => style.bg = Some(Color::Reset),
+            _ if (30..=37).contains(&code) => style.fg = Some(Color::Indexed(code as u8 - 30)),
+            _ if (40..=47).contains(&code) => style.bg = Some(Color::Indexed(code as u8 - 40)),
+            _ if (90..=97).contains(&code) => style.fg = Some(Color::Indexed(code as u8 - 82)),
+            _ if (100..=107).contains(&code) => style.bg = Some(Color::Indexed(code as u8 - 92)),
+            _ => {}
+        }
+        index += 1;
+    }
+}
+
+/// Read a `5;n` or `2;r;g;b` extended color. Returns the color and how many
+/// parameters it consumed.
+fn sgr_color(params: &[&str]) -> (Option<Color>, usize) {
+    match params.first().and_then(|p| p.trim().parse::<u16>().ok()) {
+        Some(5) => params
+            .get(1)
+            .and_then(|p| p.trim().parse::<u8>().ok())
+            .map(|n| (Some(Color::Indexed(n)), 2))
+            .unwrap_or((None, 1)),
+        Some(2) => {
+            let rgb = params.get(1..4).map(|group| {
+                group
+                    .iter()
+                    .map(|p| p.trim().parse::<u8>().ok())
+                    .collect::<Option<Vec<u8>>>()
+            });
+            match rgb {
+                Some(Some(v)) if v.len() == 3 => (Some(Color::Rgb(v[0], v[1], v[2])), 4),
+                _ => (None, 1),
+            }
+        }
+        _ => (None, 0),
+    }
+}
+
+/// Go `clipLines` and `renderPreviewPaneUncached`: the tail rows of the capture,
+/// clipped in width. The second flag marks the placeholder text, which Go
+/// renders faint; real content keeps the colors the pane had.
+fn preview_body(app: &App, width: usize, rows: usize) -> (Vec<String>, bool) {
     let text = if !app.preview.error.is_empty() {
         format!("Preview unavailable: {}", app.preview.error)
     } else if app.preview.loading {
@@ -951,9 +1060,16 @@ fn preview_body(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
     } else if app.preview.content.trim().is_empty() {
         "No preview".to_string()
     } else {
-        app.preview.content.clone()
+        let content = app.preview.content.clone();
+        let all: Vec<String> = content.lines().map(|l| l.to_string()).collect();
+        return preview_tail(all, width, rows, false);
     };
-    let mut all: Vec<String> = text.lines().map(|l| l.to_string()).collect();
+    let all: Vec<String> = text.lines().map(|l| l.to_string()).collect();
+    preview_tail(all, width, rows, true)
+}
+
+/// Drop the trailing blank rows a capture reports, then keep the tail.
+fn preview_tail(mut all: Vec<String>, width: usize, rows: usize, faint: bool) -> (Vec<String>, bool) {
     // A capture reports every pane row, so a short pane ends with blank rows.
     // Drop them first, like Go `clipLinesUncached`, or the tail slice keeps
     // only blanks and hides the last line that holds text.
@@ -961,10 +1077,11 @@ fn preview_body(app: &App, width: usize, rows: usize) -> Vec<Line<'static>> {
         all.pop();
     }
     let start = all.len().saturating_sub(rows);
-    all[start..]
+    let body: Vec<String> = all[start..]
         .iter()
-        .map(|l| Line::styled(clip_to_width(l, width), faint))
-        .collect()
+        .map(|l| port::truncate_ansi(l, width.try_into().unwrap_or(1)))
+        .collect();
+    (body, faint)
 }
 /// ratatui `Widget` that writes one pre-styled string into a 1-column buffer.
 struct GutterCell {
@@ -1535,5 +1652,23 @@ mod tests {
                 .count();
             assert_eq!(column, 59, "{}", rows[rail]);
         }
+    }
+}
+
+#[cfg(test)]
+mod sgr {
+    use super::*;
+
+    /// The preview must show colors, not the escape text `capture-pane -e`
+    /// embeds. Go forwards those escapes to the terminal; ratatui cells cannot.
+    #[test]
+    fn preview_expands_sgr_into_cell_styles() {
+        let line = "\u{1b}[1;38;5;208mbeta\u{1b}[0m tail";
+        let cells = super::preview_cells(line, 40);
+        let text: String = cells.iter().map(|(c, _)| *c).collect();
+        assert_eq!(text.trim_end(), "beta tail", "{text:?}");
+        assert_eq!(cells[0].1.fg, Some(Color::Indexed(208)), "{:#?}", cells[0].1);
+        assert!(cells[0].1.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(cells[5].1.fg, None, "{:#?}", cells[5].1);
     }
 }
