@@ -9,6 +9,7 @@
 //! `(session, query, width)`, so the row renderer and the geometry are unit tested.
 
 use std::io::{IsTerminal, Write};
+use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -59,6 +60,79 @@ struct Preview {
     error: String,
     loading: bool,
     fetched: Option<Instant>,
+    /// Target of the capture in flight or queued behind the navigate debounce.
+    pending: String,
+    /// Bumped by every schedule so a late capture can be dropped.
+    seq: u64,
+    last_fetch: Option<Instant>,
+    /// When the navigate debounce expires.
+    navigate_at: Option<Instant>,
+    /// Receives the capture the worker thread finished.
+    inflight: Option<mpsc::Receiver<PreviewMsg>>,
+    /// FNV-1a key of `content`, so an unchanged capture skips the repaint.
+    key: u64,
+}
+
+/// A finished capture, sent back by the worker thread.
+#[derive(Debug)]
+pub struct PreviewMsg {
+    pub seq: u64,
+    pub target: String,
+    pub content: String,
+    pub error: String,
+}
+
+/// Which schedule branch picked the capture. Go `previewScheduleMode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewSchedule {
+    Normal,
+    Navigate,
+    Immediate,
+}
+
+const PREVIEW_MIN_REFRESH: Duration = Duration::from_millis(1200);
+const PREVIEW_NAVIGATE_DEBOUNCE: Duration = Duration::from_millis(200);
+const PREVIEW_LIVE_REFRESH: Duration = Duration::from_millis(500);
+
+/// Go `previewCache`: one capture for the selected target, keyed by its bytes.
+static PREVIEW_CACHE: Mutex<PreviewCache> = Mutex::new(PreviewCache {
+    target: String::new(),
+    key: 0,
+    content: String::new(),
+    valid: false,
+});
+
+struct PreviewCache {
+    target: String,
+    key: u64,
+    content: String,
+    valid: bool,
+}
+
+fn preview_content_key(content: &str) -> u64 {
+    let mut key: u64 = 14695981039346656037;
+    for byte in content.as_bytes() {
+        key ^= u64::from(*byte);
+        key = key.wrapping_mul(1099511628211);
+    }
+    key
+}
+
+fn cached_preview(target: &str) -> (String, u64) {
+    let cache = PREVIEW_CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cache.valid && cache.target == target {
+        (cache.content.clone(), cache.key)
+    } else {
+        (String::new(), 0)
+    }
+}
+
+fn store_preview_capture(target: &str, content: &str) {
+    let mut cache = PREVIEW_CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.target = target.to_string();
+    cache.key = preview_content_key(content);
+    cache.content = content.to_string();
+    cache.valid = true;
 }
 
 impl Default for Preview {
@@ -69,6 +143,12 @@ impl Default for Preview {
             error: String::new(),
             loading: false,
             fetched: None,
+            pending: String::new(),
+            seq: 0,
+            last_fetch: None,
+            navigate_at: None,
+            inflight: None,
+            key: 0,
         }
     }
 }
@@ -92,6 +172,8 @@ pub struct App {
     #[allow(private_interfaces)]
     pub preview: Preview,
     pub loading: bool,
+    /// Last terminal size the draw saw. The preview schedule reads it.
+    pub size: (u16, u16),
     registry_check: Instant,
     preview_check: Instant,
 }
@@ -112,11 +194,12 @@ impl App {
             profile: port::detect_color_profile(),
             preview: Preview::default(),
             loading: true,
+            size: (0, 0),
             registry_check: Instant::now(),
             preview_check: Instant::now(),
         };
         app.reload()?;
-        app.schedule_preview();
+        app.schedule_preview(PreviewSchedule::Immediate);
         Ok(app)
     }
 
@@ -145,7 +228,7 @@ impl App {
         self.visible = fuzzy::filter(self.sessions.iter().map(|s| haystack(s)), &self.filter);
         self.clamp_cursor();
         self.top = 0;
-        self.schedule_preview();
+        self.schedule_preview(PreviewSchedule::Normal);
     }
 
     fn clamp_cursor(&mut self) {
@@ -160,33 +243,197 @@ impl App {
         self.visible.get(self.cursor).map(|i| &self.sessions[*i])
     }
 
-    fn schedule_preview(&mut self) {
-        self.preview.target = self
-            .selected()
-            .map(|s| port::str_field(s, "tmux_target"))
-            .unwrap_or_default();
-        self.preview.loading = !self.preview.target.is_empty();
+    /// The split gate the schedule reads. Go `splitActive` on `m.width`.
+    fn split_active(&self) -> bool {
+        split_active(
+            self.size.0.into(),
+            self.size.1,
+            self.visible.len(),
+        )
     }
 
-    /// Capture the preview of the selected session. Called from the tick loop.
-    pub fn refresh_preview(&mut self) {
-        if self.preview.target.is_empty() {
-            self.preview.content = String::new();
-            self.preview.error = String::new();
-            self.preview.loading = false;
+    fn schedule_preview(&mut self, mode: PreviewSchedule) {
+        if !self.split_active() {
+            self.reset_preview();
             return;
         }
-        self.preview.fetched = Some(Instant::now());
-        match port::preview(self.preview.target.clone()) {
-            Ok(content) => {
-                self.preview.content = content;
-                self.preview.error = String::new();
+        let Some(session) = self.selected() else {
+            self.reset_preview();
+            return;
+        };
+        let target = port::str_field(session, "tmux_target");
+        if target.is_empty() {
+            self.reset_preview();
+            return;
+        }
+        // A pane switch shows that pane's last capture at once. The capture
+        // after it always runs: pane text changes while the agent status holds.
+        let switched = target != self.preview.target;
+        if switched {
+            self.adopt_cached_preview(&target);
+        }
+        // One capture at a time. A pending capture drops the queued one, so a
+        // key burst never starts a second tmux call.
+        if !self.preview.pending.is_empty() {
+            return;
+        }
+        if switched && mode == PreviewSchedule::Navigate && !self.preview.content.is_empty() {
+            self.defer_preview_fetch(&target);
+            return;
+        }
+        if switched {
+            self.start_preview_fetch(&target);
+            return;
+        }
+        if mode == PreviewSchedule::Navigate {
+            return;
+        }
+        if mode == PreviewSchedule::Immediate {
+            self.start_preview_fetch(&target);
+            return;
+        }
+        let stale = self
+            .preview
+            .last_fetch
+            .map_or(true, |at| at.elapsed() >= PREVIEW_MIN_REFRESH);
+        if stale {
+            self.start_preview_fetch(&target);
+        } else {
+            self.defer_preview_fetch(&target);
+        }
+    }
+
+    /// Show the stored capture of `target` and drop the capture in flight.
+    fn adopt_cached_preview(&mut self, target: &str) {
+        let (content, key) = cached_preview(target);
+        self.preview.seq += 1;
+        self.preview.target = target.to_string();
+        self.preview.content = content;
+        self.preview.error.clear();
+        self.preview.key = key;
+        self.preview.navigate_at = None;
+        self.preview.inflight = None;
+        self.preview.loading = false;
+    }
+
+    fn start_preview_fetch(&mut self, target: &str) {
+        self.preview.seq += 1;
+        self.preview.pending = target.to_string();
+        self.preview.last_fetch = Some(Instant::now());
+        self.preview.navigate_at = None;
+        self.preview.loading = self.preview.content.is_empty();
+        let seq = self.preview.seq;
+        let target = target.to_string();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (content, error) = match port::preview(target.clone()) {
+                Ok(content) => (content, String::new()),
+                Err(error) => (String::new(), error),
+            };
+            let _ = tx.send(PreviewMsg {
+                seq,
+                target,
+                content,
+                error,
+            });
+        });
+        self.preview.inflight = Some(rx);
+    }
+
+    /// Wait out the navigate debounce, then capture once.
+    fn defer_preview_fetch(&mut self, target: &str) {
+        self.preview.seq += 1;
+        self.preview.pending = target.to_string();
+        self.preview.navigate_at = Some(Instant::now() + PREVIEW_NAVIGATE_DEBOUNCE);
+    }
+
+    /// Go `resetPreview`: clear the pane and drop the capture in flight.
+    fn reset_preview(&mut self) {
+        self.preview.seq += 1;
+        self.preview.pending.clear();
+        self.preview.target.clear();
+        self.preview.content.clear();
+        self.preview.error.clear();
+        self.preview.key = 0;
+        self.preview.navigate_at = None;
+        self.preview.inflight = None;
+        self.preview.loading = false;
+    }
+
+    /// Collect a finished capture. Returns true when the frame must repaint.
+    pub fn take_preview(&mut self) -> bool {
+        let Some(rx) = self.preview.inflight.take() else {
+            return false;
+        };
+        let Ok(msg) = rx.try_recv() else {
+            self.preview.inflight = Some(rx);
+            return false;
+        };
+        // Clear the pending slot even when the capture is stale, else a dropped
+        // capture blocks every later one.
+        if !msg.target.is_empty() && msg.target == self.preview.pending {
+            self.preview.pending.clear();
+        }
+        if msg.seq != self.preview.seq {
+            if self.preview.pending.is_empty() {
+                self.schedule_preview(PreviewSchedule::Normal);
             }
-            Err(error) => {
-                self.preview.error = error;
+            return false;
+        }
+        let key = preview_content_key(&msg.content);
+        if msg.error.is_empty()
+            && msg.target == self.preview.target
+            && key == self.preview.key
+            && msg.error == self.preview.error
+        {
+            return false;
+        }
+        self.preview.content = msg.content.clone();
+        self.preview.error = msg.error.clone();
+        self.preview.key = key;
+        self.preview.fetched = Some(Instant::now());
+        self.preview.loading = false;
+        store_preview_capture(&msg.target, &msg.content);
+        true
+    }
+
+    /// Live refresh tick. Go `previewLiveTickMsg`: a busy pane keeps printing,
+    /// so it gets polled faster than a quiet one.
+    pub fn preview_tick(&mut self) {
+        if let Some(at) = self.preview.navigate_at {
+            if at.elapsed() >= PREVIEW_NAVIGATE_DEBOUNCE && self.preview.inflight.is_none() {
+                let target = self.preview.pending.clone();
+                if !target.is_empty() {
+                    self.start_preview_fetch(&target);
+                    return;
+                }
             }
         }
-        self.preview.loading = false;
+        if !self.preview.pending.is_empty()
+            || self.preview.inflight.is_some()
+            || !self.split_active()
+        {
+            return;
+        }
+        let busy = self.selected().map_or(false, |s| {
+            matches!(
+                port::str_field(s, "status").as_str(),
+                "working" | "tool_call" | "subagents_running" | "bg_jobs_running"
+            )
+        });
+        if !busy {
+            return;
+        }
+        let stale = self
+            .preview
+            .last_fetch
+            .map_or(true, |at| at.elapsed() >= PREVIEW_LIVE_REFRESH);
+        if stale {
+            if let Some(session) = self.selected() {
+                let target = port::str_field(session, "tmux_target");
+                self.start_preview_fetch(&target);
+            }
+        }
     }
 
     fn move_cursor(&mut self, delta: isize) {
@@ -196,7 +443,7 @@ impl App {
         let len = self.visible.len() as isize;
         let next = (self.cursor as isize + delta).rem_euclid(len);
         self.cursor = next as usize;
-        self.schedule_preview();
+        self.schedule_preview(PreviewSchedule::Navigate);
     }
 
     /// `ctrl+x`: kill the pane of the selected session, then reload.
@@ -279,7 +526,7 @@ impl App {
     fn after_action(&mut self) {
         let _ = tmux_rs::port::invalidate_snapshot();
         let _ = self.reload();
-        self.schedule_preview();
+        self.schedule_preview(PreviewSchedule::Immediate);
     }
 }
 
@@ -1153,7 +1400,9 @@ fn clip_to_width(text: &str, width: usize) -> String {
 // ---------------------------------------------------------------------------
 
 const REGISTRY_TICK: Duration = Duration::from_millis(3000);
-const PREVIEW_TICK: Duration = Duration::from_millis(500);
+const PREVIEW_TICK: Duration = Duration::from_millis(100);
+/// The live refresh cadence while no capture is in flight.
+const PREVIEW_IDLE_TICK: Duration = PREVIEW_LIVE_REFRESH;
 
 /// Port of `Run` (`internal/picker/picker.go:161`).
 pub fn run() -> Result<(), String> {
@@ -1187,7 +1436,15 @@ fn event_loop(
     terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
     app: &mut App,
 ) -> Result<bool, String> {
+    let mut size = (0u16, 0u16);
     loop {
+        if let Ok(current) = crossterm::terminal::size() {
+            if current != size {
+                size = current;
+                app.size = current;
+                app.schedule_preview(PreviewSchedule::Normal);
+            }
+        }
         terminal
             .draw(|frame| draw(frame, app))
             .map_err(|e| e.to_string())?;
@@ -1207,9 +1464,19 @@ fn event_loop(
             app.registry_check = Instant::now();
             let _ = app.reload();
         }
-        if app.preview_check.elapsed() >= PREVIEW_TICK {
+        // The capture runs on a worker thread. The loop only collects it, so a
+        // slow tmux call never stalls a keypress or a redraw.
+        if app.take_preview() {
+            let _ = terminal.clear();
+        }
+        let tick = if app.preview.pending.is_empty() {
+            PREVIEW_IDLE_TICK
+        } else {
+            PREVIEW_TICK
+        };
+        if app.preview_check.elapsed() >= tick {
             app.preview_check = Instant::now();
-            app.refresh_preview();
+            app.preview_tick();
         }
     }
 }
@@ -1328,6 +1595,7 @@ mod tests {
             attach: false,
             profile: Profile::Ansi256,
             preview: Preview::default(),
+            size: (0, 0),
             loading: false,
             registry_check: Instant::now(),
             preview_check: Instant::now(),
@@ -1565,6 +1833,7 @@ mod tests {
             attach: false,
             profile: Profile::Ascii,
             preview: Preview::default(),
+            size: (0, 0),
             loading: false,
             registry_check: Instant::now(),
             preview_check: Instant::now(),
@@ -1614,6 +1883,7 @@ mod tests {
             attach: false,
             profile: Profile::Ansi256,
             preview: Preview::default(),
+            size: (0, 0),
             loading: false,
             registry_check: Instant::now(),
             preview_check: Instant::now(),
@@ -1670,5 +1940,119 @@ mod sgr {
         assert_eq!(cells[0].1.fg, Some(Color::Indexed(208)), "{:#?}", cells[0].1);
         assert!(cells[0].1.add_modifier.contains(Modifier::BOLD));
         assert_eq!(cells[5].1.fg, None, "{:#?}", cells[5].1);
+    }
+}
+
+#[cfg(test)]
+mod schedule {
+    use super::*;
+
+    /// An app that passes the split gate and holds one session per target.
+    fn app_with(targets: &[&str]) -> App {
+        let sessions: Vec<Value> = targets
+            .iter()
+            .enumerate()
+            .map(|(n, target)| {
+                serde_json::json!({
+                    "id": format!("id-{n}"),
+                    "tmux_target": target,
+                    "status": "working",
+                    "pi_session_name": format!("s{n}"),
+                })
+            })
+            .collect();
+        let visible = (0..sessions.len()).collect();
+        App {
+            sessions,
+            visible,
+            cursor: 0,
+            top: 0,
+            filter: String::new(),
+            mode: Mode::Normal,
+            rename: String::new(),
+            status_line: String::new(),
+            quitting: false,
+            attach: false,
+            profile: port::detect_color_profile(),
+            preview: Preview::default(),
+            loading: false,
+            size: (200, 50),
+            registry_check: Instant::now(),
+            preview_check: Instant::now(),
+        }
+    }
+
+    /// A pane switch shows the stored capture of that pane at once, so the user
+    /// never stares at "Loading preview..." while the capture runs.
+    #[test]
+    fn a_switch_adopts_the_cached_capture() {
+        store_preview_capture("%9", "cached body");
+        let mut app = app_with(&["%1", "%9"]);
+        app.preview.target = "%1".to_string();
+        app.cursor = 1;
+        app.schedule_preview(PreviewSchedule::Navigate);
+        assert_eq!(app.preview.content, "cached body");
+        assert!(!app.preview.loading, "content is on screen, no placeholder");
+        assert_eq!(app.preview.pending, "%9", "the capture still runs");
+        assert!(
+            app.preview.navigate_at.is_some(),
+            "and it runs after the debounce, not now"
+        );
+    }
+
+    /// One capture at a time. A key burst must not start a second tmux call.
+    #[test]
+    fn a_pending_capture_drops_the_queued_one() {
+        let mut app = app_with(&["%1", "%2"]);
+        app.schedule_preview(PreviewSchedule::Immediate);
+        assert_eq!(app.preview.pending, "%1");
+        app.cursor = 1;
+        app.schedule_preview(PreviewSchedule::Navigate);
+        assert_eq!(app.preview.pending, "%1", "the queue was dropped");
+        app.cursor = 0;
+        app.schedule_preview(PreviewSchedule::Navigate);
+        assert_eq!(app.preview.pending, "%1", "still one capture in flight");
+        assert!(app.preview.navigate_at.is_none(), "nothing queued behind it");
+    }
+
+    /// A navigate schedules the capture 200 ms out instead of running it now.
+    #[test]
+    fn navigate_defers_the_fetch() {
+        store_preview_capture("%9", "cached body");
+        let mut app = app_with(&["%1", "%9"]);
+        app.preview.target = "%1".to_string();
+        app.preview.content = "stale body".to_string();
+        app.cursor = 1;
+        app.schedule_preview(PreviewSchedule::Navigate);
+        assert!(app.preview.navigate_at.is_some());
+        assert_eq!(app.preview.pending, "%9");
+        assert!(app.preview.inflight.is_none(), "nothing captured yet");
+    }
+
+    /// The 1200 ms floor keeps a repeat refresh off the tmux call.
+    #[test]
+    fn min_refresh_interval_defers_a_repeat() {
+        let mut app = app_with(&["%1"]);
+        app.schedule_preview(PreviewSchedule::Immediate);
+        app.preview.pending.clear();
+        app.preview.inflight = None;
+        app.schedule_preview(PreviewSchedule::Normal);
+        assert!(app.preview.navigate_at.is_some());
+        assert!(app.preview.inflight.is_none());
+    }
+
+    /// A stale capture must not overwrite a newer one.
+    #[test]
+    fn a_stale_seq_is_dropped() {
+        let mut app = app_with(&["%1"]);
+        app.schedule_preview(PreviewSchedule::Immediate);
+        app.preview.seq += 1;
+        assert!(!app.take_preview(), "a seq bump means the capture is stale");
+    }
+
+    #[test]
+    fn the_content_key_tracks_the_bytes() {
+        assert_eq!(preview_content_key("abc"), preview_content_key("abc"));
+        assert_ne!(preview_content_key("abc"), preview_content_key("abd"));
     }
 }
