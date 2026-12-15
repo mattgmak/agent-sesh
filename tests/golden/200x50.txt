@@ -38,13 +38,13 @@
                                                            █│beta-line 38
                                                            █│beta-line 39
                                                            █│beta-line 40
-▌ 󰧑   golden-alpha 󰆍 gold 󰯌 1.1 󰚩 pi                      █│
-▌ 󰧑 deepseek-v4.1-flash-staging 󰘬 golden-alpha-branch      █│
-▌ 󰉖 …/drpom/mono/mono.golden-alpha                         █│
-▌ 󰍪 golden alpha prompt text                               █│
+▌ 󰧑   golden-alpha 󰆍 gold 󰯌 1.1 󰚩 pi                 █     │
+▌ 󰧑 deepseek-v4.1-flash-staging 󰘬 golden-alpha-branch    █  │
+▌ 󰉖 …/drpom/mono/mono.golden-alpha                        █ │
+▌ 󰍪 golden alpha prompt text                              █ │
                                                            █│
-▌ 󰒲   golden-beta 󰆍 gold 󰯌 2.2 󰚩 pi 󰧑 opus 󰘬 main         █│
-▌ 󰉖 …/agent/drpom/mono                                     █│
-▌ 󰍪 golden beta prompt                                     █│
+▌ 󰒲   golden-beta 󰆍 gold 󰯌 2.2 󰚩 pi 󰧑 opus 󰘬 main  █       │
+▌ 󰉖 …/agent/drpom/mono                                    █ │
+▌ 󰍪 golden beta prompt                                    █ │
                                                             │
   >                                                         │

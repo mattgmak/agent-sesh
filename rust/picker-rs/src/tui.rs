@@ -1366,9 +1366,11 @@ impl Widget for LineCell {
                 break;
             }
             let text = clip_to_width(&span.content, room);
-            let used = crate::width::str_width(text.as_str());
-            buf.set_stringn(x, area.y, &text, room, span.style);
-            x = x.saturating_add(used as u16);
+            // Advance by the x ratatui itself used. Its width tables count
+            // nerd-font PUA as one column. Adding crate::width here would
+            // leave a phantom empty cell after every icon.
+            let (nx, _) = buf.set_stringn(x, area.y, &text, room, span.style);
+            x = nx;
         }
     }
 }
@@ -2086,24 +2088,5 @@ mod schedule {
     fn the_content_key_tracks_the_bytes() {
         assert_eq!(preview_content_key("abc"), preview_content_key("abc"));
         assert_ne!(preview_content_key("abc"), preview_content_key("abd"));
-    }
-}
-
-#[cfg(test)]
-mod tmp_dbg {
-    use super::*;
-    use serde_json::json;
-    #[test]
-    fn dbg_row() {
-        let s = json!({
-            "id": "golden-a", "pi_session_name": "golden-alpha",
-            "tmux_session": "gold", "agent": "pi", "model": "deepseek-v4.1-flash-staging",
-            "branch": "golden-alpha-branch", "status": "working",
-            "tmux_window": "1", "tmux_pane": "1", "tmux_target": "%1",
-        });
-        let lines = row_lines(&s, "", 100, Profile::Ansi256);
-        for l in &lines {
-            eprintln!("ROW|{}|", crate::tui::line_text_pub(l));
-        }
     }
 }

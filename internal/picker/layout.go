@@ -218,7 +218,7 @@ func renderListGutter(selected bool, status registry.Status) string {
 	return gutterStyleFor(status, selected).Render(strings.Repeat("▌", listGutterWidth))
 }
 
-var listEntryGapWidth = lipgloss.Width(listEntryGap)
+var listEntryGapWidth = StringWidth(listEntryGap)
 
 // previewBodyStyle renders preview text with no border and no padding. The
 // separator column carries the visual break, so the preview keeps every column
@@ -279,7 +279,7 @@ func renderListFrame(
 		selected := opts.showCursor && i == localCursor
 
 		gutter := renderListGutter(selected, item.DisplayStatus())
-		gutterWidth := lipgloss.Width(gutter)
+		gutterWidth := StringWidth(gutter)
 		bodyWidth := lineWidth - gutterWidth - listEntryGapWidth - railWidth
 		if bodyWidth < 1 {
 			bodyWidth = lineWidth
@@ -341,7 +341,7 @@ func renderListFrame(
 	if opts.scrollRail && lineWidth > 1 {
 		rail := scrollRail(len(allRows), visible, start)
 		for i := range lines {
-			pad := lineWidth - 1 - lipgloss.Width(lines[i])
+			pad := lineWidth - 1 - StringWidth(lines[i])
 			if pad < 0 {
 				pad = 0
 			}

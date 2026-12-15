@@ -78,7 +78,7 @@ func TestRenderListFrameRailKeepsWidth(t *testing.T) {
 		t.Fatalf("frame height = %d, want 8\n%s", len(lines), out)
 	}
 	for i, line := range lines {
-		if got := lipgloss.Width(line); got != width {
+		if got := StringWidth(line); got != width {
 			t.Fatalf("line %d width = %d, want %d\n%q", i, got, width, line)
 		}
 	}
