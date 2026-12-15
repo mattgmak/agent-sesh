@@ -21,26 +21,26 @@ Ramsay, x86-64, go 1.26.10, rustc 1.99.0, release builds, one run.
 
 | case | Go ms/op | Rust ms/op | ratio | winner |
 | --- | ---: | ---: | ---: | --- |
-| fuzzy/score | 0.2020 | 0.1439 | 1.40x | rust |
-| fuzzy/match_positions | 0.2019 | 0.1433 | 1.41x | rust |
-| fuzzy/filter | 0.2016 | 0.1455 | 1.39x | rust |
-| registry/load | 0.8036 | 0.7844 | 1.02x | rust |
-| registry/sanitize | 0.0481 | 1.4049 | 0.03x | go |
-| registry/prune | 0.0085 | 1.3917 | 0.01x | go |
-| registry/sort | 0.3523 | 0.5803 | 0.61x | go |
-| registry/persist | 0.6669 | 1.1923 | 0.56x | go |
-| ansi/truncate | 0.0594 | 0.0237 | 2.51x | rust |
-| ansi/clip_line | 0.0613 | 0.0256 | 2.39x | rust |
-| ansi/wrap | 0.1321 | 0.0762 | 1.73x | rust |
-| ansi/clip_lines_tail | 0.0131 | 0.0110 | 1.19x | rust |
-| layout/scroll_rail | 0.0359 | 0.0003 | 133.89x | rust |
-| layout/geometry | 0.0029 | 0.0011 | 2.63x | rust |
-| preview/sgr | 0.0706 | 0.0706 | 1.00x | go |
-| preview/highlight | 5.9457 | 1.5431 | 3.85x | rust |
-| tmux/snapshot | 1.1691 | 0.8381 | 1.39x | rust |
+| fuzzy/score | 0.2112 | 0.1503 | 1.41x | rust |
+| fuzzy/match_positions | 0.2147 | 0.1680 | 1.28x | rust |
+| fuzzy/filter | 0.2164 | 0.1504 | 1.44x | rust |
+| registry/load | 0.8351 | 0.8091 | 1.03x | rust |
+| registry/sanitize | 0.0502 | 1.4670 | 0.03x | go |
+| registry/prune | 0.0087 | 1.4609 | 0.01x | go |
+| registry/sort | 0.4454 | 0.6014 | 0.74x | go |
+| registry/persist | 0.6776 | 1.2069 | 0.56x | go |
+| ansi/truncate | 0.0608 | 0.0242 | 2.51x | rust |
+| ansi/clip_line | 0.0637 | 0.0262 | 2.43x | rust |
+| ansi/wrap | 0.1353 | 0.0851 | 1.59x | rust |
+| ansi/clip_lines_tail | 0.0134 | 0.0115 | 1.17x | rust |
+| layout/scroll_rail | 0.0366 | 0.0003 | 127.38x | rust |
+| layout/geometry | 0.0030 | 0.0012 | 2.50x | rust |
+| preview/sgr | 0.0748 | 0.0742 | 1.01x | rust |
+| preview/highlight | 5.9396 | 1.5860 | 3.74x | rust |
+| tmux/snapshot | 1.0820 | 1.0754 | 1.01x | rust |
 
-Cold `agent-sesh list`, mean over 60 spawns: Go 0.335 ms, Rust 0.300 ms,
-1.12x rust.
+Cold `agent-sesh list`, mean over 60 spawns: Go 0.257 ms, Rust 0.261 ms,
+0.98x go, inside the noise.
 
 ## Read on every Rust loss
 
@@ -75,9 +75,9 @@ structs are small and `Session` derives no custom serializer. Rust also writes
 through `Value`, so it encodes twice on the sanitize path. The file write
 itself is shared, so the gap is encode only.
 
-### preview/sgr — 1.00x
+### preview/sgr — 1.01x
 
-A tie, and the only row that is not a loss. Go's `splitLineTokens` scans for
+A tie, and the only row that is not a Rust win. Go's `splitLineTokens` scans for
 `0x1b..m` runs and slices. Rust's `preview_cells` truncates first through
 `port::truncate_ansi`, then walks the string applying SGR into a ratatui
 `Style`, then expands wide characters. Rust does strictly more work and lands
@@ -86,14 +86,14 @@ of two different jobs, not that Go wins the same job.
 
 ## Read on the Rust wins worth a second look
 
-`layout/scroll_rail` at 133.89x is not a geometry win. Both sides return 30
+`layout/scroll_rail` at 127.38x is not a geometry win. Both sides return 30
 cells and compute the same thumb and start. Go spends 36 us inside lipgloss
 `Style.Render`, 30 times per call. Rust spends 0.3 us on 30
 `RAIL_THUMB.to_string()` allocations. The ratio measures lipgloss against a
 string literal. Rust still allocates per cell where a `&'static str` would do,
 so the real headroom is larger than the table shows.
 
-`preview/highlight` at 3.85x is real. Go's `formatSessionEntryFuzzy` re-renders
+`preview/highlight` at 3.74x is real. Go's `formatSessionEntryFuzzy` re-renders
 every matched run through lipgloss and re-applies the last active SGR after
 each run. Rust builds `Span` vectors with one `Modifier::REVERSED`.
 
@@ -102,9 +102,10 @@ each run. Rust builds `Span` vectors with one `Modifier::REVERSED`.
 - The Rust bench `include!`s `tui.rs` at its crate root. `preview_cells`,
   `preview_tail`, `scroll_rail` and `sgr_apply` are private, and a private item
   is visible only inside its own module, so no external crate can reach them.
-  `include!` never grants inner attributes the crate root, so the script
+  `include!` never grants inner attributes the crate root, so `build.rs`
   strips the leading `//!` doc comments and the `crate::` prefixes into
-  `$BENCH_CORE_RUN/tui-inl.rs` and points `BENCH_TUI_INL` at that copy.
+  `$OUT_DIR/tui-inl.rs`. `BENCH_TUI_INL` overrides that source, and the script
+  points it at its own copy under `$BENCH_CORE_RUN`.
 - `fuzzy.rs`, `port.rs` and `width.rs` stay `#[path]` modules, because
   `port.rs` opens with an inner attribute that only a module root accepts.
 - The Go and Rust fuzzy scorers share every constant. They diverge in

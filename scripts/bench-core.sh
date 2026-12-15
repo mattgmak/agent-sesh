@@ -59,10 +59,8 @@ build() {
     go test -c -o "$GO_BENCH" ./internal/picker) || exit 1
   say "  ok    go test -c ./internal/picker"
 
-  # The bench crate includes tui.rs at its crate root, so the private preview
-  # and rail helpers stay reachable. include! never grants inner attributes
-  # the crate root, so the leading //! doc comments go first, and `crate::`
-  # prefixes go too: at the crate root they are already implicit.
+  # rust/picker-rs/build.rs writes the tui.rs copy the bench includes, so a
+  # plain `cargo build` works too. Point BENCH_TUI_INL here to override it.
   sed -e '/^\/\/!/d' -e 's/crate:://g' "$REPO/rust/picker-rs/src/tui.rs" >"$TUI_INL" || exit 1
 
   if ! command -v cc >/dev/null 2>&1; then
