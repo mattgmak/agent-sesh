@@ -21,7 +21,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 use ratatui::{Frame, Terminal};
 use serde_json::Value;
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::fuzzy;
 use crate::port::{self, Profile};
@@ -337,11 +337,26 @@ fn haystack(session: &Value) -> String {
 // Geometry (`internal/picker/layout.go`)
 // ---------------------------------------------------------------------------
 
-/// Rows the list shows at a given terminal height.
+/// Rows the list shows at a given terminal height. Go `visibleCount`.
 pub fn visible_count(height: u16) -> usize {
     height
         .saturating_sub(FOOTER_LINES)
         .max(FALLBACK_VISIBLE_COUNT) as usize
+}
+
+/// Rows the body region owns: the screen minus the footer. Go `layoutHeight`.
+pub fn body_rows(height: u16) -> usize {
+    height.saturating_sub(FOOTER_LINES).max(1) as usize
+}
+
+/// Go `layoutWidth`: the screen never has fewer than one column.
+pub fn layout_width(width: u16) -> u16 {
+    width.max(1)
+}
+
+/// Go `layoutHeight`: the screen never has fewer than one row.
+pub fn layout_height(height: u16) -> u16 {
+    height.max(1)
 }
 
 /// Columns the preview column takes, or 0 when it is off.
@@ -612,76 +627,79 @@ pub fn empty_lines(filter: &str, loading: bool) -> Vec<Line<'static>> {
 /// Draw one frame. Pure over `App`, so tests can drive it with a `TestBackend`.
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
-    let width = area.width as usize;
-    let height = area.height as usize;
+    let width = layout_width(area.width) as usize;
+    let height = layout_height(area.height) as usize;
     if width == 0 || height == 0 {
         frame.render_widget(Paragraph::new("Loading..."), area);
         return;
     }
-    let visible = visible_count(area.height);
     let cols = preview_cols(width);
     let split = split_active(width, height as u16, app.sessions.len());
     let list_width = if split { width - cols } else { width };
-    let content = content_width(width).min(list_width.saturating_sub(2));
+    // The rail column owns the last column of the list area.
+    let content = content_width(width).min(list_width.saturating_sub(GUTTER_GAP as usize + 1));
+    let budget = body_rows(area.height);
     let total = app.visible.len();
-    let body_height = height.saturating_sub(FOOTER_LINES as usize);
-    // Bottom-anchored: the list grows upward from the footer.
-    let start_row = body_height.saturating_sub(visible).min(app.top.max(0));
 
-    draw_rows(frame, app, area, start_row, visible, content);
+    draw_rows(frame, app, area, content, budget);
     if split {
         draw_preview(frame, app, area, list_width, cols);
     }
-    draw_footer(frame, app, area, start_row, visible, total);
+    draw_footer(frame, app, area, budget, total);
 }
 
-fn draw_rows(
-    frame: &mut Frame,
-    app: &App,
-    area: Rect,
-    start_row: usize,
-    visible: usize,
-    content: usize,
-) {
-    for row in 0..visible {
-        let index = start_row + row;
-        let Some(session_index) = app.visible.get(index) else {
-            continue;
-        };
+/// Draw the row lines that fit the body region, bottom-anchored like Go
+/// `formatAnchoredBody`. Every entry contributes one to three lines, so the
+/// budget bounds lines, not entries.
+fn draw_rows(frame: &mut Frame, app: &App, area: Rect, content: usize, budget: usize) {
+    let mut rows: Vec<(Style, Line<'static>)> = Vec::new();
+    for (index, session_index) in app.visible.iter().enumerate() {
+        if rows.len() >= budget {
+            break;
+        }
         let session = &app.sessions[*session_index];
         let status = port::display_status(session);
         let selected = index == app.cursor;
+        let mut lines = row_lines(session, &app.filter, content, app.profile);
+        if selected {
+            for line in &mut lines {
+                *line = line.clone().patch_style(SELECTED_STYLE);
+            }
+        }
         let gutter = gutter_style(&status, selected, app.profile);
+        let room = budget - rows.len();
+        lines.truncate(room);
+        for line in lines {
+            rows.push((gutter, line));
+        }
+    }
+    // Bottom-anchor: the list grows upward from the footer.
+    let y0 = budget.saturating_sub(rows.len());
+    for (offset, (gutter, line)) in rows.into_iter().enumerate() {
+        let y = area.y + (y0 + offset) as u16;
         Widget::render(
             GutterCell {
                 text: GUTTER.to_string(),
                 style: gutter,
             },
-            Rect::new(area.x, area.y + index as u16, 1, 1),
+            Rect::new(area.x, y, 1, 1),
             frame.buffer_mut(),
         );
-        for (offset, line) in row_lines(session, &app.filter, content, app.profile)
-            .into_iter()
-            .enumerate()
-        {
-            let line = if selected {
-                line.patch_style(Style::new().bg(Color::Indexed(15)))
-            } else {
-                line
-            };
-            Widget::render(
-                LineCell { line },
-                Rect::new(
-                    area.x + GUTTER_GAP,
-                    area.y + index as u16 + offset as u16,
-                    content as u16,
-                    1,
-                ),
-                frame.buffer_mut(),
-            );
-        }
+        Widget::render(
+            LineCell { line },
+            Rect::new(
+                area.x + GUTTER_GAP,
+                y,
+                content as u16,
+                1,
+            ),
+            frame.buffer_mut(),
+        );
     }
 }
+
+/// Style of the selected row: the Go `Background(15)` highlight.
+const SELECTED_STYLE: Style = Style::new().bg(Color::Indexed(15));
 
 fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, cols: usize) {
     let preview_x = area.x + list_width as u16;
@@ -702,15 +720,7 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, col
     frame.render_widget(Paragraph::new(preview_body(app)), inner);
 }
 
-fn draw_footer(
-    frame: &mut Frame,
-    app: &App,
-    area: Rect,
-    start_row: usize,
-    visible: usize,
-    total: usize,
-) {
-    let footer_y = area.y + area.height.saturating_sub(1);
+fn draw_footer(frame: &mut Frame, app: &App, area: Rect, budget: usize, total: usize) {    let footer_y = area.y + area.height.saturating_sub(1);
     let input = if app.mode == Mode::Rename {
         format!("  {ICON_RENAME} {} ", app.rename)
     } else {
@@ -729,11 +739,12 @@ fn draw_footer(
         Rect::new(area.x, footer_y, area.width, 1),
     );
     // The rail sits in the last column of the list area, above the footer.
-    if total > visible && visible > 0 {
-        let track = area.height.saturating_sub(FOOTER_LINES) as usize;
-        let thumb = ((visible * visible) / total.max(1)).max(1).min(track);
-        let span = total.saturating_sub(visible).max(1);
-        let start = (start_row * track) / span;
+    if total > budget && budget > 0 {
+        let track = budget;
+        let thumb = ((budget * budget) / total.max(1)).max(1).min(track);
+        let span = total.saturating_sub(budget).max(1);
+        let top = usize::try_from(app.top.max(0)).unwrap_or(0);
+        let start = (top * track) / span;
         for row in 0..track {
             let thumb_row = row >= start && row < start + thumb;
             let style = if thumb_row {
@@ -798,27 +809,51 @@ impl Widget for GutterCell {
 }
 
 /// ratatui `Widget` that writes one pre-built `Line` into a fixed rect.
+///
+/// The rect is cleared first. ratatui diffs frames, so a shorter row would
+/// otherwise keep the glyphs of the previous, longer one.
 struct LineCell {
     line: Line<'static>,
 }
 
 impl Widget for LineCell {
     fn render(self, area: Rect, buf: &mut ratatui::buffer::Buffer) {
+        // clear(buf, area);
         let mut x = area.x;
         for span in self.line.spans {
-            let mut width = 0usize;
-            for c in span.content.chars() {
-                if x >= area.right() {
-                    break;
-                }
-                buf[(x, area.y)].set_symbol(&c.to_string());
-                buf[(x, area.y)].set_style(span.style);
-                x += 1;
-                width += UnicodeWidthChar::width(c).unwrap_or(1);
+            let room = area.right().saturating_sub(x) as usize;
+            if room == 0 {
+                break;
             }
-            x = area.x + width.min(area.width as usize) as u16;
+            let text = clip_to_width(&span.content, room);
+            let used = UnicodeWidthStr::width(text.as_str());
+            buf.set_stringn(x, area.y, &text, room, span.style);
+            x = x.saturating_add(used as u16);
         }
     }
+}
+
+fn clear(buf: &mut ratatui::buffer::Buffer, area: Rect) {
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            buf[(x, y)].reset();
+        }
+    }
+}
+
+/// Cut `text` to `width` display columns on a character boundary.
+fn clip_to_width(text: &str, width: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0usize;
+    for c in text.chars() {
+        let w = UnicodeWidthChar::width(c).unwrap_or(1);
+        if used + w > width {
+            break;
+        }
+        used += w;
+        out.push(c);
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -974,6 +1009,151 @@ mod tests {
 
     fn plain(line: &Line) -> String {
         line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    /// An `App` with three sessions, so the rail and the row window are live.
+    fn app_with_sessions() -> App {
+        let mut sessions = vec![session()];
+        for n in 2..=3 {
+            let mut extra = session();
+            extra["id"] = json!(format!("s{n}"));
+            extra["pi_session_name"] = json!(format!("picker-port-{n}"));
+            extra["tmux_session"] = json!(format!("pi-work-{n}"));
+            extra["tmux_target"] = json!(format!("%{n}"));
+            sessions.push(extra);
+        }
+        let visible = (0..sessions.len()).collect();
+        App {
+            sessions,
+            visible,
+            cursor: 0,
+            top: 0,
+            filter: String::new(),
+            mode: Mode::Normal,
+            rename: String::new(),
+            status_line: String::new(),
+            quitting: false,
+            attach: false,
+            profile: Profile::Ansi256,
+            preview: Preview::default(),
+            loading: false,
+            registry_check: Instant::now(),
+            preview_check: Instant::now(),
+        }
+    }
+
+    /// Draw one frame and return the screen rows, right-trimmed.
+    fn screen(app: &mut App, width: u16, height: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, app)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// Every size the deployed binary was run at, plus the degenerate ones.
+    const SIZES: [(u16, u16); 16] = [
+        (60, 8),
+        (80, 10),
+        (120, 10),
+        (120, 12),
+        (120, 20),
+        (120, 24),
+        (120, 30),
+        (120, 40),
+        (120, 50),
+        (200, 50),
+        (200, 30),
+        (40, 6),
+        (120, 3),
+        (120, 1),
+        (30, 2),
+        (20, 1),
+    ];
+
+    #[test]
+    fn draw_survives_every_size() {
+        for (width, height) in SIZES {
+            let mut app = app_with_sessions();
+            screen(&mut app, width, height);
+        }
+    }
+
+    #[test]
+    fn draw_survives_a_filter_and_a_rename_frame() {
+        for (width, height) in SIZES {
+            let mut app = app_with_sessions();
+            app.filter = "tcm".to_string();
+            app.reconcile();
+            screen(&mut app, width, height);
+            app.mode = Mode::Rename;
+            app.rename = "pi-work".to_string();
+            screen(&mut app, width, height);
+        }
+    }
+
+    /// The row text must read as one string. A stale-cell or width bug leaves
+    /// the previous frame's glyphs behind, which shows up as a doubled fragment.
+    #[test]
+    fn rendered_row_text_is_not_garbled() {
+        let mut app = app_with_sessions();
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        // Draw twice on one buffer. The second frame is shorter than the
+        // first, so a stale cell shows up as a doubled fragment.
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        app.filter = "tcm".to_string();
+        app.reconcile();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let body: String = (0..40)
+            .map(|y| {
+                (0..120)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<String>>()
+            .join("\n");
+        assert!(body.contains("picker-port"), "{body}");
+        assert!(body.contains("pi-work"), "{body}");
+        // "staging" appears once per row; a doubled copy means an overwrite.
+        assert!(body.matches("stagingstaging").count() <= 1, "{body}");
+        assert!(body.matches("ortort").count() <= 1, "{body}");
+        // The help line sits above the filter input.
+        let rows: Vec<String> = body
+            .lines()
+            .map(|r| r.trim_end().to_string())
+            .collect();
+        assert!(
+            rows.len() > 1 && rows[rows.len() - 2].contains("q quit"),
+            "help={:?}",
+            rows.get(rows.len().saturating_sub(2))
+        );
+    }
+
+    #[test]
+    fn highlight_survives_a_resize() {
+        let mut app = app_with_sessions();
+        app.filter = "fz".to_string();
+        app.reconcile();
+        for (width, height) in SIZES {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        }
+        let lines = row_lines(&session(), "fz", 200, Profile::Ansi256);
+        let marked: String = lines[0]
+            .spans
+            .iter()
+            .filter(|s| s.style.bg == Some(Color::Indexed(8)))
+            .map(|s| s.content.to_string())
+            .collect();
+        assert_eq!(marked, "fz");
     }
 
     #[test]

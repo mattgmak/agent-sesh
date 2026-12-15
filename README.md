@@ -193,6 +193,16 @@ go mod tidy
 go run ./cmd/agent-sesh
 ```
 
+Test scripts:
+
+```bash
+sh tests/e2e.sh              # every CLI command on a throwaway tmux server
+sh scripts/smoke-pick.sh     # run the Rust picker at many sizes, check the frames
+```
+
+`devenv shell check` runs both, plus gofmt, go vet, golangci-lint, go test,
+cargo fmt, clippy and test.
+
 Debug the live state:
 
 ```bash

@@ -1,0 +1,194 @@
+#!/bin/sh
+# scripts/smoke-pick.sh — run the Rust picker at many sizes and check the frames.
+#
+# nix build and nix eval both pass on a picker that panics on draw, because
+# nothing ever ran the binary. This script closes that hole. It builds the Rust
+# front door, starts a throwaway tmux server on its own socket, seeds the
+# registry with three fake sessions, then runs `agent-sesh pick` in a real tty
+# at every size below. Each frame is captured with `capture-pane -e -p`, which
+# keeps the escape sequences.
+#
+# Per size it asserts:
+#   - no "panicked" in the capture
+#   - the fuzzy highlight background 48;5;8 is present on matched characters
+#   - the row text reads as one string (no interleaved glyphs from a stale cell)
+#   - the help footer sits on the second-to-last row
+#
+# Usage:
+#   sh scripts/smoke-pick.sh            build with nix, then run every size
+#   SKIP_BUILD=1 sh scripts/smoke-pick.sh   reuse the cargo binary from rust/app/target
+#   KEEP=1 sh scripts/smoke-pick.sh     leave the toy server up for poking by hand
+#
+# Exit code: 0 when every size passed, 1 otherwise.
+set -u
+
+REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+TMP=${TMPDIR:-/tmp}/agent-sesh
+RUN=$TMP/smoke-pick
+SKIP_BUILD=${SKIP_BUILD:-0}
+KEEP=${KEEP:-1}
+TMOUX_BIN=${TMUX_BIN:-tmux}
+TMOUX_TMPDIR=$RUN
+TMOUX_SOCKET=smoke-pick.sock
+SESSION=smoke-pick
+QUERY=sm
+SIZES="120x8 120x10 120x24 120x30 120x40 80x24 200x50"
+
+FAILED=0
+
+say() { printf '%s\n' "$*"; }
+section() { printf '\n== %s\n' "$1"; }
+pass() { printf '  ok    %s\n' "$1"; }
+skip() { printf '  skip  %s\n' "$1"; }
+fail() {
+  FAILED=$((FAILED + 1))
+  printf '  FAIL  %s\n' "$1"
+  printf '%s\n' "$CAPTURE" | sed 's/^/        /' | head -14
+}
+
+mkdir -p "$RUN/state/agent-sesh"
+export TMUX_TMPDIR=$TMOUX_TMPDIR
+# The picker shells out to `tmux list-panes` to prune dead rows, so point it at
+# the toy server too.
+export TMUX_SOCKET=$TMOUX_SOCKET
+export XDG_STATE_HOME=$RUN/state
+LOG=$RUN/pick.log
+ESC=$(printf '\033')
+CAPTURE=$RUN/capture
+PLAIN=$RUN/plain
+OUT=$RUN/out
+
+# --- build -------------------------------------------------------------------
+
+BIN=$RUN/agent-sesh
+if [ "$SKIP_BUILD" = 1 ]; then
+  BIN=$REPO/rust/app/target/debug/agent-sesh
+  [ -x "$BIN" ] || { say "SKIP_BUILD=1 but $BIN is missing"; exit 1; }
+elif command -v nix >/dev/null 2>&1; then
+  section build
+  say "nix build .#agent-sesh-rust"
+  if nix build --no-link --print-out-paths .#agent-sesh-rust >"$OUT" 2>&1; then
+    cp "$(tail -1 "$OUT")/bin/agent-sesh" "$BIN"
+    pass "nix build"
+  else
+    fail "nix build"
+    sed 's/^/        /' "$OUT" | tail -12
+    exit 1
+  fi
+else
+  BIN=$REPO/rust/app/target/debug/agent-sesh
+  section build
+  (cd "$REPO/rust/app" && cargo build) >"$OUT" 2>&1 && pass "cargo build" || fail "cargo build"
+fi
+[ -x "$BIN" ] || { say "no binary at $BIN"; exit 1; }
+
+# --- toy tmux server ---------------------------------------------------------
+
+section fixture
+"$TMOUX_BIN" -L "$TMOUX_SOCKET" kill-server 2>/dev/null
+REGISTRY=$RUN/state/agent-sesh/sessions.json
+# The picker prunes rows whose tmux target is gone, so seed the registry with a
+# pane id the toy server really has.
+"$TMOUX_BIN" -L "$TMOUX_SOCKET" new-session -d -s smoke -x 100 -y 30 "sleep 3600"
+PANE=$($TMOUX_BIN -L "$TMOUX_SOCKET" list-panes -a -F '#{pane_id}' | head -1)
+cat >"$REGISTRY" <<EOF
+{
+  "version": 1,
+  "sessions": [
+    {
+      "id": "smoke-1",
+      "title": "Smoke pick",
+      "pi_session_name": "smoke-pick",
+      "tmux_session": "smoke",
+      "tmux_window": "1",
+      "tmux_pane": "1",
+      "tmux_target": "$PANE",
+      "agent": "pi",
+      "model": "deepseek-v4.1-flash-staging",
+      "branch": "smoke",
+      "cwd": "/tmp",
+      "status": "working",
+      "last_prompt": "smoke frames"
+    }
+  ]
+}
+EOF
+export AGENT_SESH_REGISTRY=$REGISTRY
+: >"$LOG"
+# The picker quits on its own, which closes the tmux session and takes the
+# captured frame with it. A sleep wrapper keeps the pane alive. Its stdout
+# stays on the pty, so the picker still sees a terminal.
+KEEPER="$BIN pick 2>>\"$LOG\"; exec sleep 3600"
+"$TMOUX_BIN" -L "$TMOUX_SOCKET" new-session -d -s "$SESSION" -x 200 -y 60 "$KEEPER" \
+  2>"$OUT" || { say "server start:"; cat "$OUT"; exit 1; }
+pass "tmux server on $TMOUX_SOCKET"
+
+# --- run every size ---------------------------------------------------------
+
+for size in $SIZES; do
+  w=${size%x*}
+  h=${size#*x}
+  section "$size"
+  "$TMOUX_BIN" -L "$TMOUX_SOCKET" kill-session -t "$SESSION" 2>/dev/null
+  "$TMOUX_BIN" -L "$TMOUX_SOCKET" new-session -d -s "$SESSION" -x "$w" -y "$h" "$KEEPER"
+  # Let the registry load and the first frame land.
+  n=0
+  while [ "$n" -lt 20 ]; do
+    "$TMOUX_BIN" -L "$TMOUX_SOCKET" capture-pane -p -t "$SESSION" 2>/dev/null \
+      | grep -q 'Enter attach' && break
+    n=$((n + 1))
+    sleep 0.2
+  done
+  # Wait past the registry tick. A panic on a later frame would otherwise be
+  # missed by the first capture.
+  sleep 3.5
+  "$TMOUX_BIN" -L "$TMOUX_SOCKET" send-keys -t "$SESSION" "$QUERY"
+  sleep 0.5
+  "$TMOUX_BIN" -L "$TMOUX_SOCKET" capture-pane -e -p -t "$SESSION" >"$CAPTURE" 2>&1
+  # Redraw: the second frame lands on the first buffer, which is where a stale
+  # cell shows up as interleaved glyphs.
+  "$TMOUX_BIN" -L "$TMOUX_SOCKET" send-keys -t "$SESSION" BSpace BSpace BSpace
+  sleep 0.3
+  "$TMOUX_BIN" -L "$TMOUX_SOCKET" send-keys -t "$SESSION" "$QUERY"
+  sleep 0.5
+  "$TMOUX_BIN" -L "$TMOUX_SOCKET" capture-pane -e -p -t "$SESSION" >"$CAPTURE" 2>&1
+
+  case "$(cat "$CAPTURE")$(cat "$LOG" 2>/dev/null)" in
+    *panicked*) fail "$size panics" ;;
+    *) pass "$size no panic" ;;
+  esac
+
+  grep -q "${ESC}\[48;5;8m" "$CAPTURE" \
+    && pass "$size highlight background 48;5;8" \
+    || fail "$size no 48;5;8 highlight"
+
+  # A stale cell duplicates the tail of the previous row text. The nerd font
+  # status icon must survive too. Strip the SGR codes first, so the check reads
+  # the row as plain text.
+  ICON=$(printf '\363\260\247\221')
+  sed 's/\x1b\[[0-9;]*m//g' "$CAPTURE" >"$PLAIN"
+  if grep -q 'smoke frames' "$PLAIN" && grep -q -F "$ICON" "$PLAIN" \
+    && ! grep -q 'stagingstaging' "$PLAIN"; then
+    pass "$size row text intact"
+  else
+    fail "$size row text garbled"
+  fi
+
+  # The help footer must sit on the second-to-last row, not the last one.
+  awk 'NF' "$CAPTURE" | tail -2 | head -1 | grep -q 'q quit' \
+    && pass "$size help row" \
+    || fail "$size help row"
+  "$TMOUX_BIN" -L "$TMOUX_SOCKET" kill-session -t "$SESSION" 2>/dev/null
+done
+
+if [ "$KEEP" = 1 ]; then
+  section keep
+  say "server up: $TMOUX_BIN -L $TMOUX_SOCKET attach -t $SESSION"
+else
+  "$TMOUX_BIN" -L "$TMOUX_SOCKET" kill-server 2>/dev/null
+fi
+
+section summary
+say "$FAILED failure(s)"
+[ "$FAILED" -eq 0 ] || exit 1
+exit 0

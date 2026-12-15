@@ -92,6 +92,12 @@
       (cd rust/picker-rs && cargo test)
       echo "ok"
 
+      # The Rust picker needs a real tty, so cargo test never draws a frame.
+      # This runs the built binary at many sizes and checks each frame.
+      echo "=== smoke-pick ==="
+      sh scripts/smoke-pick.sh
+      echo "ok"
+
       echo "All checks passed."
     '';
   };
