@@ -51,7 +51,7 @@ done
 
 # Terminal sizes to cover. The Go picker splits at 80 columns and clamps the
 # list column to 40..60, so every size exercises a different branch.
-CASES="120x30 120x40 200x50 80x24"
+CASES="120x30 120x40 200x50 230x30 80x24"
 # Seconds to let the load cascade and the preview settle before capturing.
 SETTLE=${SETTLE:-6}
 
@@ -66,7 +66,7 @@ fail() {
   for f in "$@"; do
     [ -s "$f" ] || continue
     printf '        --- %s\n' "$(basename "$f")"
-    sed 's/^/        /' "$f" | head -20
+    sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$f" | head -20 | sed 's/^/        /'
   done
 }
 
@@ -262,7 +262,11 @@ for case_name in $CASES; do
     pass "$case_name go matches its golden"
   else
     fail "$case_name go golden drift" "$golden" "$RUN/$case_name.go.idle.txt"
-    continue
+  fi
+  if diff -q "$golden" "$RUN/$case_name.rust.idle.txt" >/dev/null; then
+    pass "$case_name rust matches its golden"
+  else
+    fail "$case_name rust golden drift" "$golden" "$RUN/$case_name.rust.idle.txt"
   fi
   if diff -q "$GOLDEN/$case_name.sgr" "$RUN/$case_name.rust.idle.raw" >/dev/null; then
     pass "$case_name sgr"

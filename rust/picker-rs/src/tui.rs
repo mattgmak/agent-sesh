@@ -1342,6 +1342,7 @@ mod tests {
         assert_eq!(preview_cols(100), 40);
         assert_eq!(preview_cols(200), 140);
         assert_eq!(content_width(100), 60);
+        assert_eq!(content_width(230), 60);
         assert_eq!(content_width(50), 50);
         assert_eq!(content_width(30), 30);
         assert!(split_active(100, 24, 1));
@@ -1510,5 +1511,29 @@ mod tests {
             .collect();
         assert!(text.contains("fuzzy"), "{text}");
         assert!(text.contains(GUTTER));
+    }
+
+    /// The list column follows the terminal width until Go's `maxListWidth`
+    /// clamp takes over at 120. Above the clamp only the preview grows, so a
+    /// hardcoded width would freeze the rail column at the wrong place.
+    #[test]
+    fn draw_follows_the_terminal_width() {
+        let mut app = app_with_sessions();
+        let narrow = screen(&mut app, 90, 30);
+        let mid = screen(&mut app, 120, 30);
+        let wide = screen(&mut app, 230, 30);
+        assert_ne!(narrow, mid, "the list column must grow with the width");
+        assert_eq!(mid, wide, "both clamp at maxListWidth 60");
+        for rows in [&mid, &wide] {
+            let rail = rows
+                .iter()
+                .position(|row| row.contains('█') || row.contains('│'))
+                .expect("no scroll rail");
+            let column = rows[rail]
+                .char_indices()
+                .take_while(|(_, c)| *c != '█' && *c != '│')
+                .count();
+            assert_eq!(column, 59, "{}", rows[rail]);
+        }
     }
 }
