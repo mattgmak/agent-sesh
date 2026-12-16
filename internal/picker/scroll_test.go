@@ -38,7 +38,7 @@ func TestRailGeometry(t *testing.T) {
 }
 
 func TestScrollRailCells(t *testing.T) {
-	rail := scrollRail(100, 5, 2)
+	rail := scrollRail(make([]registry.Status, 100), 100, 5, 2)
 	if len(rail) != 5 {
 		t.Fatalf("rail height = %d, want 5", len(rail))
 	}
@@ -47,21 +47,34 @@ func TestScrollRailCells(t *testing.T) {
 			t.Fatalf("cell %d width = %d, want 1 (%q)", i, w, cell)
 		}
 	}
-	if got := strings.Count(strings.Join(rail, ""), railThumbGlyph); got != 1 {
-		t.Fatalf("thumb rows = %d, want 1", got)
+	// Every row keeps the same thin glyph; the thumb rows carry the status
+	// hue bold and the track rows carry it faint.
+	thumb, _ := railGeometry(100, 5, 2)
+	bold, faint := 0, 0
+	for _, cell := range rail {
+		switch {
+		case strings.Contains(cell, "\x1b[1;"):
+			bold++
+		case strings.Contains(cell, "\x1b[2;"):
+			faint++
+		default:
+			t.Fatalf("rail cell without bold or faint: %q", cell)
+		}
 	}
-	if got := strings.Count(strings.Join(rail, ""), railTrackGlyph); got != 4 {
-		t.Fatalf("track rows = %d, want 4", got)
+	if bold != thumb {
+		t.Fatalf("bold rows = %d, want %d", bold, thumb)
+	}
+	if faint != 5-thumb {
+		t.Fatalf("faint rows = %d, want %d", faint, 5-thumb)
 	}
 
-	fits := strings.Join(scrollRail(3, 5, 0), "")
-	if strings.Contains(fits, railTrackGlyph) {
-		t.Fatalf("a list that fits must not show track: %q", fits)
+	fits := scrollRail(make([]registry.Status, 3), 3, 5, 0)
+	for i, cell := range fits {
+		if !strings.Contains(cell, "\x1b[1;") {
+			t.Fatalf("a list that fits must show every row bold: %q", fits[i])
+		}
 	}
-	if got := strings.Count(fits, railThumbGlyph); got != 5 {
-		t.Fatalf("thumb rows = %d, want 5", got)
-	}
-	if scrollRail(10, 0, 0) != nil {
+	if scrollRail(make([]registry.Status, 10), 10, 0, 0) != nil {
 		t.Fatal("a zero-height window must have no rail")
 	}
 }

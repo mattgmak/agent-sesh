@@ -1013,6 +1013,7 @@ func (m model) View() tea.View {
 		frameCache.put(inputs, content)
 	}
 
+	content = renderOuterFrame(content, m.width)
 	view := tea.NewView(content)
 	m.logFrame(view, inputs)
 	// A non-nil background makes the renderer emit an OSC 11 set, which recolors

@@ -34,9 +34,20 @@ var (
 	// after the highlight reset, so each chunk keeps its hue.
 	fuzzyHighlightStyle = lipgloss.NewStyle().Background(lipgloss.ANSIColor(8)).Bold(true)
 
-	// railThumbStyle paints the scrollbar thumb; dimStyle paints the track.
-	railThumbStyle = lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(8)).Faint(true)
+	// outerFrameStyle paints the rounded chrome frame; purple matches the fzf
+	// border so both picker modes share one look.
+	outerFrameStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("135"))
 )
+
+// railRowStyle paints one scroll-rail row with that row's status hue. The
+// thumb row stays bold, the track row goes faint.
+func railRowStyle(status registry.Status, thumb bool) lipgloss.Style {
+	s := statusLabelStyle(status)
+	if thumb {
+		return s.Bold(true)
+	}
+	return s.Faint(true)
+}
 
 func initTerminalColors() {
 	profile := detectColorProfile()
@@ -48,10 +59,18 @@ func detectColorProfile() colorprofile.Profile {
 	if os.Getenv("NO_COLOR") != "" {
 		return colorprofile.Ascii
 	}
+	var profile colorprofile.Profile
 	if forced, ok := colorProfileFromEnv(); ok {
-		return forced
+		profile = forced
+	} else {
+		profile = colorprofile.Detect(os.Stdout, os.Environ())
 	}
-	return colorprofile.Detect(os.Stdout, os.Environ())
+	// Cap at 256: the 256 table follows the user terminal palette, while the
+	// 16-entry xterm RGB table overrides it and shifts every hue.
+	if profile == colorprofile.TrueColor {
+		return colorprofile.ANSI256
+	}
+	return profile
 }
 
 func colorProfileFromEnv() (colorprofile.Profile, bool) {

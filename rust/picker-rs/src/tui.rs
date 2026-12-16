@@ -16,6 +16,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use crossterm::execute;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use ratatui::backend::CrosstermBackend;
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -28,12 +29,15 @@ use crate::port::Profile;
 /// Nerd Font codepoints the Go picker uses in the footer and the gutter.
 const ICON_RENAME: &str = "\u{F0455}";
 const GUTTER: &str = "\u{258C}";
-const RAIL_THUMB: &str = "\u{2588}";
+// One thin bar per row: the thumb rows carry the status hue bold and the
+// track rows carry it faint, so the rail reads as a continuous per-row
+// status line instead of chunky grey blocks.
+const RAIL_THUMB: &str = "\u{2502}";
 const RAIL_TRACK: &str = "\u{2502}";
 const PREVIEW_SEPARATOR: &str = "\u{2502}";
 
 /// Footer lines under the list (blank line plus the help line).
-const FOOTER_LINES: u16 = 2;
+const FOOTER_LINES: u16 = 4;
 /// Rows shown when the terminal is too short to compute one.
 const FALLBACK_VISIBLE_COUNT: u16 = 5;
 const MAX_LIST_WIDTH: usize = 60;
@@ -581,9 +585,12 @@ fn haystack(session: &Value) -> String {
 
 /// Rows the list shows at a given terminal height. Go `visibleCount`.
 pub fn visible_count(height: u16) -> usize {
-    height
-        .saturating_sub(FOOTER_LINES)
-        .max(FALLBACK_VISIBLE_COUNT) as usize
+    let available = height.saturating_sub(FOOTER_LINES);
+    if available < 1 {
+        FALLBACK_VISIBLE_COUNT as usize
+    } else {
+        available as usize
+    }
 }
 
 /// Rows the body region owns: the screen minus the footer. Go `layoutHeight`.
@@ -1005,6 +1012,7 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
         .max(1);
 
     let mut all_rows: Vec<Line<'static>> = Vec::new();
+    let mut row_statuses: Vec<String> = Vec::new();
     // Row range of every entry, indexed by its position in `app.visible`.
     let mut entry_rows: Vec<(usize, usize)> = Vec::new();
     let mut row_starts: Vec<usize> = Vec::new();
@@ -1030,9 +1038,12 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
             })
             .collect();
         entry_rows.push((all_rows.len(), lines.len()));
+        let row_count = lines.len();
         all_rows.extend(lines);
+        row_statuses.extend(std::iter::repeat_n(status, row_count));
         if index + 1 < total {
             all_rows.push(Line::from(""));
+            row_statuses.push("idle".to_string());
         }
     }
     row_starts.clear();
@@ -1071,7 +1082,7 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
     }
     window.truncate(visible);
 
-    let rail = scroll_rail(all_rows.len(), visible, start, app.profile);
+    let rail = scroll_rail(&row_statuses, all_rows.len(), visible, start, app.profile);
     for (index, line) in window.iter_mut().enumerate() {
         let used = crate::width::str_width(line_text(line).as_str());
         if used + 1 < line_width {
@@ -1084,12 +1095,15 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
     window
 }
 
-/// Port of Go `scrollRail`: thumb and track glyphs per row.
-fn scroll_rail(total: usize, visible: usize, top: usize, profile: Profile) -> Vec<(String, Style)> {
-    let dim = Style::new()
-        .fg(palette_color(8, profile))
-        .add_modifier(Modifier::DIM);
-    let thumb_style = dim;
+/// Port of Go `scrollRail`: one thin bar per row, tinted with that row's
+/// status hue. Thumb rows go bold, track rows faint.
+fn scroll_rail(
+    row_statuses: &[String],
+    total: usize,
+    visible: usize,
+    top: usize,
+    profile: Profile,
+) -> Vec<(String, Style)> {
     if visible < 1 {
         return Vec::new();
     }
@@ -1109,10 +1123,14 @@ fn scroll_rail(total: usize, visible: usize, top: usize, profile: Profile) -> Ve
     };
     (0..visible)
         .map(|i| {
+            let status = row_statuses.get(i).map(String::as_str).unwrap_or("idle");
+            let mut style = status_style(status, profile);
             if total <= visible || (i >= start && i < start + thumb) {
-                (RAIL_THUMB.to_string(), thumb_style)
+                style = style.add_modifier(Modifier::BOLD);
+                (RAIL_THUMB.to_string(), style)
             } else {
-                (RAIL_TRACK.to_string(), dim)
+                style = style.add_modifier(Modifier::DIM);
+                (RAIL_TRACK.to_string(), style)
             }
         })
         .collect()
@@ -1142,7 +1160,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if width == 0 || height == 0 {
         return;
     }
-    let visible = visible_count(height as u16);
+    // The rounded purple frame the fzf path draws natively keeps both modes
+    // on one chrome. Tiny terminals drop it so the list still fits.
+    let framed = area.width >= 6 && area.height >= 4;
+    let inner = if framed {
+        Rect::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2)
+    } else {
+        area
+    };
+    let visible = visible_count(inner.height as u16);
     let cols = preview_cols(width);
     let split = split_active(width, height as u16, app.sessions.len()) && cols > 0;
     let list_width = if split { content_width(width) } else { width };
@@ -1156,18 +1182,54 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
     }
     for (index, line) in rows.into_iter().enumerate() {
-        let y = area.y + index as u16;
-        if y >= area.y + area.height {
+        let y = inner.y + index as u16;
+        if y >= inner.y + inner.height {
             break;
         }
         Widget::render(
             LineCell { line },
-            Rect::new(area.x, y, area.width, 1),
+            Rect::new(inner.x, y, inner.width, 1),
             frame.buffer_mut(),
         );
     }
     if split {
-        draw_preview(frame, app, area, list_width, cols);
+        draw_preview(frame, app, inner, list_width, cols);
+    }
+    if framed {
+        draw_outer_frame(frame.buffer_mut(), area);
+    }
+}
+
+/// Paint the rounded purple frame with the `agent-sesh` label, mirroring the
+/// fzf `--border rounded --border-label` chrome.
+fn draw_outer_frame(buf: &mut Buffer, area: Rect) {
+    let style = Style::new().fg(Color::Indexed(135));
+    let inner = area.width.saturating_sub(2) as usize;
+    let label = " agent-sesh ";
+    let fill = inner.saturating_sub(1 + label.chars().count());
+    let top = format!("╭─{label}{}╮", "─".repeat(fill));
+    let bottom = format!("╰{}╯", "─".repeat(inner));
+    let put = |buf: &mut Buffer, x: u16, y: u16, text: &str| {
+        for (offset, ch) in text.chars().enumerate() {
+            let mut cell = ratatui::buffer::Cell::from(ch);
+            cell.set_style(style);
+            if let Some(slot) = buf.cell_mut((x + offset as u16, y)) {
+                *slot = cell;
+            }
+        }
+    };
+    put(buf, area.x, area.y, &top);
+    put(buf, area.x, area.y + area.height - 1, &bottom);
+    let side = area.height.saturating_sub(2);
+    for offset in 0..side {
+        let y = area.y + 1 + offset;
+        for x in [area.x, area.x + area.width - 1] {
+            if let Some(slot) = buf.cell_mut((x, y)) {
+                let mut cell = ratatui::buffer::Cell::from('│');
+                cell.set_style(style);
+                *slot = cell;
+            }
+        }
     }
 }
 
@@ -1181,15 +1243,17 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, col
         Rect::new(area.x + offset, area.y, 1, area.height),
         frame.buffer_mut(),
     );
-    let inner_w = cols.saturating_sub(1).max(1);
     let room = usize::from(area.width.saturating_sub(offset.saturating_add(1)));
+    let inner_w = cols.saturating_sub(1).max(1).min(room.max(1));
     let inner = Rect::new(
         area.x + offset + 1,
         area.y,
-        u16::try_from(inner_w.min(room)).unwrap_or(1),
+        u16::try_from(inner_w).unwrap_or(1),
         area.height,
     );
-    let (body, faint) = preview_body(app, inner_w, inner.height.into());
+    // Go lets the preview run one row past the inner area so the footer
+    // overwrites its last row; mirror that or the tail slice shifts by one.
+    let (body, faint) = preview_body(app, inner_w, (inner.height + 1).into());
     let buf = frame.buffer_mut();
     clear(buf, inner);
     for (index, line) in body.iter().enumerate() {
@@ -1710,10 +1774,13 @@ mod tests {
         // "staging" appears once per row; a doubled copy means an overwrite.
         assert!(body.matches("stagingstaging").count() <= 1, "{body}");
         assert!(body.matches("ortort").count() <= 1, "{body}");
-        // The filter prompt is the last row, and Go draws no help line.
+        // The filter prompt sits on the last row inside the frame, and Go
+        // draws no help line.
         let rows: Vec<String> = body.lines().map(|r| r.trim_end().to_string()).collect();
         assert!(
-            rows.len() > 1 && rows[rows.len() - 1].trim_start().starts_with('>'),
+            rows.iter()
+                .rev()
+                .any(|r| r.trim_start_matches(['│', ' ']).starts_with('>')),
             "last={:?}",
             rows.last()
         );
@@ -1744,7 +1811,7 @@ mod tests {
     #[test]
     fn geometry_matches_the_go_formulas() {
         assert_eq!(visible_count(0), 5);
-        assert_eq!(visible_count(30), 28);
+        assert_eq!(visible_count(30), 26);
         assert_eq!(preview_cols(79), 0);
         assert_eq!(preview_cols(100), 40);
         assert_eq!(preview_cols(200), 140);
@@ -1966,16 +2033,29 @@ mod tests {
         let mid = screen(&mut app, 120, 30);
         let wide = screen(&mut app, 230, 30);
         assert_ne!(narrow, mid, "the list column must grow with the width");
-        assert_eq!(mid, wide, "both clamp at maxListWidth 60");
+        // The frame border and the preview scale with the terminal, so
+        // compare only the list column of the body rows.
+        let body = |rows: &[String]| -> Vec<String> {
+            rows.iter().map(|r| r.chars().take(61).collect()).collect()
+        };
+        assert_eq!(
+            body(&mid[1..mid.len() - 1]),
+            body(&wide[1..wide.len() - 1]),
+            "both clamp at maxListWidth 60"
+        );
         for rows in [&mid, &wide] {
             let rail = rows
                 .iter()
-                .position(|row| row.contains('█') || row.contains('│'))
+                .position(|row| row.contains('│'))
                 .expect("no scroll rail");
-            let column = rows[rail]
-                .char_indices()
-                .take_while(|(_, c)| *c != '█' && *c != '│')
-                .count();
+            // The outer frame owns column 0 and the last one, so measure the
+            // rail inside the framed body.
+            let chars: Vec<char> = rows[rail].chars().collect();
+            let body: String = chars[1..chars.len() - 1].iter().collect();
+            let column = body
+                .chars()
+                .position(|c| c == '│')
+                .expect("no rail in body");
             assert_eq!(column, 59, "{}", rows[rail]);
         }
     }

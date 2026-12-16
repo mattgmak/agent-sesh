@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	footerLines           = 2
+	footerLines           = 4
 	fallbackVisibleCount  = 5
 	maxListWidth          = 60
 	minListWidth          = 40
@@ -158,10 +158,12 @@ type listRenderOpts struct {
 	scrollRail bool
 }
 
-// Rail glyphs: the thumb marks the visible window, the track shows the rest.
+// Rail glyphs: one thin bar per row. The thumb rows carry the status hue bold
+// and the track rows carry it faint, so the rail reads as a continuous
+// per-row status line instead of chunky grey blocks.
 const (
 	railTrackGlyph = "│"
-	railThumbGlyph = "█"
+	railThumbGlyph = "│"
 )
 
 // railGeometry returns the thumb height and its first row for a list of total
@@ -194,20 +196,60 @@ func railGeometry(total, visible, top int) (thumb, start int) {
 }
 
 // scrollRail renders the scrollbar column.
-func scrollRail(total, visible, top int) []string {
+func scrollRail(rowStatuses []registry.Status, total, visible, top int) []string {
 	if visible < 1 {
 		return nil
 	}
 	thumb, start := railGeometry(total, visible, top)
 	rail := make([]string, visible)
 	for i := range rail {
+		status := registry.StatusUnknown
+		if i < len(rowStatuses) {
+			status = rowStatuses[i]
+		}
 		if total <= visible || (i >= start && i < start+thumb) {
-			rail[i] = railThumbStyle.Render(railThumbGlyph)
+			rail[i] = railRowStyle(status, true).Render(railThumbGlyph)
 		} else {
-			rail[i] = dimStyle.Render(railTrackGlyph)
+			rail[i] = railRowStyle(status, false).Render(railTrackGlyph)
 		}
 	}
 	return rail
+}
+
+// renderOuterFrame wraps the picker body in the rounded purple frame that the
+// fzf path draws natively, so both modes share one chrome.
+func renderOuterFrame(content string, width int) string {
+	if width < 6 {
+		return content
+	}
+	inner := width - 2
+	label := "─ agent-sesh "
+	if len(label) > inner-1 {
+		label = "─"
+	}
+	dashes := inner - 1 - len(label)
+	if dashes < 0 {
+		dashes = 0
+	}
+	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
+	out := []string{"╭" + label + strings.Repeat("─", dashes) + "╮"}
+	for _, line := range lines {
+		runes := []rune(line)
+		for StringWidth(line) > inner && len(runes) > 0 {
+			runes = runes[:len(runes)-1]
+			line = string(runes)
+		}
+		pad := inner - StringWidth(line)
+		if pad < 0 {
+			pad = 0
+		}
+		out = append(out, "│"+line+strings.Repeat(" ", pad)+"│")
+	}
+	out = append(out, "╰"+strings.Repeat("─", inner)+"╯")
+	for i, line := range out {
+		out[i] = outerFrameStyle.Render(line)
+	}
+	return strings.Join(out, "\n")
 }
 
 func truncateLine(line string, width int) string {
@@ -272,6 +314,7 @@ func renderListFrame(
 
 	blocks := make([]entryBlock, len(renderItems))
 	allRows := make([]string, 0, len(renderItems)*3)
+	rowStatuses := make([]registry.Status, 0, len(renderItems)*3)
 	rowStarts := make([]int, len(renderItems))
 
 	for i := len(renderItems) - 1; i >= 0; i-- {
@@ -294,9 +337,17 @@ func renderListFrame(
 		rowStarts[i] = len(allRows)
 		blocks[i] = entryBlock{itemIndex: renderLo + i, lines: styled}
 		allRows = append(allRows, styled...)
+		for range styled {
+			rowStatuses = append(rowStatuses, item.DisplayStatus())
+		}
 		if i > 0 {
 			allRows = append(allRows, "")
+			rowStatuses = append(rowStatuses, registry.StatusIdle)
 		}
+	}
+	// The loop above runs bottom-up, so flip the status rows to match allRows.
+	for i, j := 0, len(rowStatuses)-1; i < j; i, j = i+1, j-1 {
+		rowStatuses[i], rowStatuses[j] = rowStatuses[j], rowStatuses[i]
 	}
 
 	if len(allRows) == 0 {
@@ -339,7 +390,7 @@ func renderListFrame(
 		lines = lines[:visible]
 	}
 	if opts.scrollRail && lineWidth > 1 {
-		rail := scrollRail(len(allRows), visible, start)
+		rail := scrollRail(rowStatuses, len(allRows), visible, start)
 		for i := range lines {
 			pad := lineWidth - 1 - StringWidth(lines[i])
 			if pad < 0 {

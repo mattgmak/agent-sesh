@@ -488,7 +488,9 @@ pub(crate) fn detect_color_profile() -> Profile {
         .unwrap_or_default()
         .to_lowercase();
     if color_term == "truecolor" || color_term == "24bit" {
-        return Profile::TrueColor;
+        // Cap at 256: the 256 table follows the user terminal palette, while
+        // the 16-entry xterm RGB table overrides it and shifts every hue.
+        return Profile::Ansi256;
     }
     if term.contains("256color") {
         return Profile::Ansi256;
