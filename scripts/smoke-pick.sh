@@ -29,6 +29,10 @@ RUN=$TMP/smoke-pick
 SKIP_BUILD=${SKIP_BUILD:-0}
 KEEP=${KEEP:-1}
 TMOUX_BIN=${TMUX_BIN:-tmux}
+# The picker shells out to `tmux`; a vtmux shim on PATH pins the default
+# server and rejects toy sockets, so put the real tmux first.
+PATH="$(dirname "$TMOUX_BIN"):$PATH"
+export PATH
 TMOUX_TMPDIR=$RUN
 TMOUX_SOCKET=smoke-pick.sock
 SESSION=smoke-pick

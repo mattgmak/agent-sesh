@@ -1,5 +1,9 @@
 #!/bin/sh
 TMOUX_BIN=${TMUX_BIN:-tmux}
+# The picker shells out to `tmux`; a vtmux shim on PATH pins the default
+# server and rejects toy sockets, so put the real tmux first.
+PATH="$(dirname "$TMOUX_BIN"):$PATH"
+export PATH
 # scripts/tui-golden.sh — byte-for-byte golden test for the picker TUI.
 #
 # The Go Bubble Tea picker and the Rust ratatui picker must render the SAME

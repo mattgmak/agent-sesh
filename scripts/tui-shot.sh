@@ -220,6 +220,7 @@ EOF
       Enter) esc='\r' ;;
       Tab) esc='\t' ;;
       Escape) esc='\033' ;;
+      Backspace) esc='\177' ;;
       C-c) esc='\003' ;;
       C-d) esc='\004' ;;
       *) esc=$(printf '%s' "$k") ;;

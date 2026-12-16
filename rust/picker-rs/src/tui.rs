@@ -1136,10 +1136,16 @@ fn scroll_rail(
     };
     (0..visible)
         .map(|i| {
-            let status = row_statuses
-                .get(top + i - pad_top.min(top + i))
-                .map(String::as_str)
-                .unwrap_or("idle");
+            let row = top + i;
+            let real = row >= pad_top && row < pad_top + total;
+            let status = if real {
+                row_statuses
+                    .get(row - pad_top)
+                    .map(String::as_str)
+                    .unwrap_or("idle")
+            } else {
+                "idle"
+            };
             // The rail carries the row status hue directly: working green,
             // halted red, awaiting yellow, unknown cyan, idle grey.
             let hue = match status {
@@ -1149,8 +1155,13 @@ fn scroll_rail(
                 "unknown" => 6,
                 _ => 8,
             };
+            let on = if total <= visible {
+                real && row - pad_top < thumb
+            } else {
+                i >= start && i < start + thumb
+            };
             let mut style = Style::new().fg(Color::Indexed(hue));
-            if total <= visible || (i >= start && i < start + thumb) {
+            if on {
                 style = style.add_modifier(Modifier::BOLD);
                 (RAIL_THUMB.to_string(), style)
             } else {

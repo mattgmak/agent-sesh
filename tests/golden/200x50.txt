@@ -39,12 +39,12 @@
 │                                                           ││beta-line 38                                                                                                                             │
 │                                                           ││beta-line 39                                                                                                                             │
 │▌ 󰧑     golden-alpha 󰆍  gold 󰯌  1.1 󰚩  pi                 ││beta-line 40                                                                                                                             │
-│▌ 󰧑  deepseek-v4.1-flash-staging 󰘬  golden-alpha-branch    ││                                                                                                                                         │
+│▌ 󰧑  deepseek-v4.1-flash-staging 󰘬  golden-alpha-branch j  ││                                                                                                                                         │
 │▌ 󰉖  …/drpom/mono/mono.golden-alpha                        ││                                                                                                                                         │
-│▌ 󰍪  golden alpha prompt text                              ││                                                                                                                                         │
+│▌ 󰍪  golden alpha prompt text j                            ││                                                                                                                                         │
 │                                                           ││                                                                                                                                         │
-│▌ 󰒲     golden-beta 󰆍  gold 󰯌  2.2 󰚩  pi 󰧑  opus 󰘬  main  ││                                                                                                                                         │
-│▌ 󰉖  …/agent/drpom/mono                                    ││                                                                                                                                         │
-│▌ 󰍪  golden beta prompt                                    ││                                                                                                                                         │
+│▌ 󰒲     golden-beta 󰆍  gold 󰯌  2.2 󰚩  pi 󰧑  opus          ││                                                                                                                                         │
+│▌ 󰘬  main j 󰉖  …/agent/drpom/mono                          ││                                                                                                                                         │
+│▌ 󰍪  golden beta prompt j                                  ││                                                                                                                                         │
 │  >                                                         │                                                                                                                                         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

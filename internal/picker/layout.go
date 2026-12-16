@@ -210,11 +210,16 @@ func scrollRail(rowStatuses []registry.Status, total, visible, top, padTop int) 
 	}
 	rail := make([]string, visible)
 	for i := range rail {
+		idx := top + i - padTop
 		status := registry.StatusUnknown
-		if idx := top + i - padTop; idx >= 0 && idx < len(rowStatuses) {
+		if idx >= 0 && idx < len(rowStatuses) {
 			status = rowStatuses[idx]
 		}
-		if total <= visible || (i >= start && i < start+thumb) {
+		on := total <= visible || (i >= start && i < start+thumb)
+		if total <= visible {
+			on = idx >= 0 && idx < thumb
+		}
+		if on {
 			rail[i] = railRowStyle(status, true).Render(railThumbGlyph)
 		} else {
 			rail[i] = railRowStyle(status, false).Render(railTrackGlyph)
@@ -223,7 +228,7 @@ func scrollRail(rowStatuses []registry.Status, total, visible, top, padTop int) 
 	return rail
 }
 
-// renderOuterFrame wraps the picker body in the rounded purple frame that the
+// renderOuterFrame wraps the picker body in the rounded gray frame that the
 // fzf path draws natively, so both modes share one chrome.
 func renderOuterFrame(content string, width int) string {
 	if width < 6 {
