@@ -2,6 +2,7 @@ package picker
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 
@@ -196,16 +197,22 @@ func railGeometry(total, visible, top int) (thumb, start int) {
 }
 
 // scrollRail renders the scrollbar column.
-func scrollRail(rowStatuses []registry.Status, total, visible, top int) []string {
+func scrollRail(rowStatuses []registry.Status, total, visible, top, padTop int) []string {
 	if visible < 1 {
 		return nil
 	}
 	thumb, start := railGeometry(total, visible, top)
+	if total <= visible {
+		// The whole list fits: the thumb covers the real rows only, so the
+		// padding rows above the list stay a plain gray track.
+		thumb = visible - padTop
+		start = padTop
+	}
 	rail := make([]string, visible)
 	for i := range rail {
 		status := registry.StatusUnknown
-		if i < len(rowStatuses) {
-			status = rowStatuses[i]
+		if idx := top + i - padTop; idx >= 0 && idx < len(rowStatuses) {
+			status = rowStatuses[idx]
 		}
 		if total <= visible || (i >= start && i < start+thumb) {
 			rail[i] = railRowStyle(status, true).Render(railThumbGlyph)
@@ -223,16 +230,27 @@ func renderOuterFrame(content string, width int) string {
 		return content
 	}
 	inner := width - 2
-	label := "─ agent-sesh "
+	label := " agent-sesh "
 	if len(label) > inner-1 {
 		label = "─"
 	}
-	dashes := inner - 1 - len(label)
-	if dashes < 0 {
-		dashes = 0
-	}
 	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
-	out := []string{"╭" + label + strings.Repeat("─", dashes) + "╮"}
+	labelRunes := utf8.RuneCountInString(label)
+	pad := inner - labelRunes
+	left := pad / 2
+	if left < 0 {
+		left = 0
+	}
+	right := pad - left
+	if right < 0 {
+		right = 0
+	}
+	// fzf centers the label in the top border; mirror that.
+	out := []string{
+		outerFrameStyle.Render("╭") + strings.Repeat("─", left) +
+			outerFrameLabelStyle.Render(label) +
+			outerFrameStyle.Render(strings.Repeat("─", right)+"╮"),
+	}
 	for _, line := range lines {
 		runes := []rune(line)
 		for StringWidth(line) > inner && len(runes) > 0 {
@@ -245,9 +263,9 @@ func renderOuterFrame(content string, width int) string {
 		}
 		out = append(out, "│"+line+strings.Repeat(" ", pad)+"│")
 	}
-	out = append(out, "╰"+strings.Repeat("─", inner)+"╯")
-	for i, line := range out {
-		out[i] = outerFrameStyle.Render(line)
+	out = append(out, outerFrameStyle.Render("╰"+strings.Repeat("─", inner)+"╯"))
+	for i := 1; i < len(out)-1; i++ {
+		out[i] = outerFrameStyle.Render(out[i])
 	}
 	return strings.Join(out, "\n")
 }
@@ -349,6 +367,8 @@ func renderListFrame(
 	for i, j := 0, len(rowStatuses)-1; i < j; i, j = i+1, j-1 {
 		rowStatuses[i], rowStatuses[j] = rowStatuses[j], rowStatuses[i]
 	}
+	// scrollRail indexes rowStatuses from the window top, so the flip above
+	// must stay in sync with the padTop offset it receives below.
 
 	if len(allRows) == 0 {
 		return strings.Repeat("\n", visible-1)
@@ -390,7 +410,7 @@ func renderListFrame(
 		lines = lines[:visible]
 	}
 	if opts.scrollRail && lineWidth > 1 {
-		rail := scrollRail(rowStatuses, len(allRows), visible, start)
+		rail := scrollRail(rowStatuses, len(allRows), visible, start, padTop)
 		for i := range lines {
 			pad := lineWidth - 1 - StringWidth(lines[i])
 			if pad < 0 {

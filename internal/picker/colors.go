@@ -34,9 +34,10 @@ var (
 	// after the highlight reset, so each chunk keeps its hue.
 	fuzzyHighlightStyle = lipgloss.NewStyle().Background(lipgloss.ANSIColor(8)).Bold(true)
 
-	// outerFrameStyle paints the rounded chrome frame; purple matches the fzf
-	// border so both picker modes share one look.
-	outerFrameStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("135"))
+	// outerFrameStyle paints the rounded chrome frame; 59 and the 145 label
+	// match the fzf border so both picker modes share one look.
+	outerFrameStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("59"))
+	outerFrameLabelStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("145"))
 )
 
 // railRowStyle paints one scroll-rail row with that row's status hue. The

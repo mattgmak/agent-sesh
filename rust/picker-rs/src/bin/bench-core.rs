@@ -307,7 +307,7 @@ fn main() {
             Box::new(|_| {
                 let mut sum = 0usize;
                 let statuses: Vec<String> = (0..300).map(|i| i.to_string()).collect();
-                for (glyph, _) in scroll_rail(&statuses, 300, 30, 7, Profile::TrueColor) {
+                for (glyph, _) in scroll_rail(&statuses, 300, 30, 7, 0, Profile::TrueColor) {
                     sum += glyph.len();
                 }
                 sum as u64

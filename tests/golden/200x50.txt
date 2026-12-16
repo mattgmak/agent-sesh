@@ -1,4 +1,4 @@
-╭─ agent-sesh ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭───────────────────────────────────────────────────────────────────────────────────────────── agent-sesh ─────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                           ││beta-line 1                                                                                                                              │
 │                                                           ││beta-line 2                                                                                                                              │
 │                                                           ││beta-line 3                                                                                                                              │
@@ -35,16 +35,16 @@
 │                                                           ││beta-line 34                                                                                                                             │
 │                                                           ││beta-line 35                                                                                                                             │
 │                                                           ││beta-line 36                                                                                                                             │
-│▌ 󰧑   golden-alpha 󰆍 gold 󰯌 1.1 󰚩 pi                 │     │beta-line 37                                                                                                                             │
-│▌ 󰧑 deepseek-v4.1-flash-staging 󰘬 golden-alpha-branch    │  │beta-line 38                                                                                                                             │
-│▌ 󰉖 …/drpom/mono/mono.golden-alpha                        │ │beta-line 39                                                                                                                             │
-│▌ 󰍪 golden alpha prompt text                              │ │beta-line 40                                                                                                                             │
+│                                                           ││beta-line 37                                                                                                                             │
+│                                                           ││beta-line 38                                                                                                                             │
+│                                                           ││beta-line 39                                                                                                                             │
+│▌ 󰧑     golden-alpha 󰆍  gold 󰯌  1.1 󰚩  pi                 ││beta-line 40                                                                                                                             │
+│▌ 󰧑  deepseek-v4.1-flash-staging 󰘬  golden-alpha-branch    ││                                                                                                                                         │
+│▌ 󰉖  …/drpom/mono/mono.golden-alpha                        ││                                                                                                                                         │
+│▌ 󰍪  golden alpha prompt text                              ││                                                                                                                                         │
 │                                                           ││                                                                                                                                         │
-│▌ 󰒲   golden-beta 󰆍 gold 󰯌 2.2 󰚩 pi 󰧑 opus 󰘬 main  │       │                                                                                                                                         │
-│▌ 󰉖 …/agent/drpom/mono                                    │ │                                                                                                                                         │
-│▌ 󰍪 golden beta prompt                                    │ │                                                                                                                                         │
-│                                                            │                                                                                                                                         │
+│▌ 󰒲     golden-beta 󰆍  gold 󰯌  2.2 󰚩  pi 󰧑  opus 󰘬  main  ││                                                                                                                                         │
+│▌ 󰉖  …/agent/drpom/mono                                    ││                                                                                                                                         │
+│▌ 󰍪  golden beta prompt                                    ││                                                                                                                                         │
 │  >                                                         │                                                                                                                                         │
-│                                                            │                                                                                                                                         │
-│                                                            │                                                                                                                                         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

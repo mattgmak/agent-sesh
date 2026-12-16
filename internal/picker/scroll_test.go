@@ -38,7 +38,7 @@ func TestRailGeometry(t *testing.T) {
 }
 
 func TestScrollRailCells(t *testing.T) {
-	rail := scrollRail(make([]registry.Status, 100), 100, 5, 2)
+	rail := scrollRail(make([]registry.Status, 100), 100, 5, 2, 0)
 	if len(rail) != 5 {
 		t.Fatalf("rail height = %d, want 5", len(rail))
 	}
@@ -68,13 +68,13 @@ func TestScrollRailCells(t *testing.T) {
 		t.Fatalf("faint rows = %d, want %d", faint, 5-thumb)
 	}
 
-	fits := scrollRail(make([]registry.Status, 3), 3, 5, 0)
+	fits := scrollRail(make([]registry.Status, 3), 3, 5, 0, 0)
 	for i, cell := range fits {
 		if !strings.Contains(cell, "\x1b[1;") {
 			t.Fatalf("a list that fits must show every row bold: %q", fits[i])
 		}
 	}
-	if scrollRail(make([]registry.Status, 10), 10, 0, 0) != nil {
+	if scrollRail(make([]registry.Status, 10), 10, 0, 0, 0) != nil {
 		t.Fatal("a zero-height window must have no rail")
 	}
 }

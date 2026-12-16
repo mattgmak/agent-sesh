@@ -1082,7 +1082,17 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
     }
     window.truncate(visible);
 
-    let rail = scroll_rail(&row_statuses, all_rows.len(), visible, start, app.profile);
+    // The rail row for a window slot carries the status of that slot's row.
+    // Padding rows own no row, so they stay on the idle hue.
+    let pad_top = visible.saturating_sub(end.saturating_sub(start));
+    let rail = scroll_rail(
+        &row_statuses,
+        all_rows.len(),
+        visible,
+        start,
+        pad_top,
+        app.profile,
+    );
     for (index, line) in window.iter_mut().enumerate() {
         let used = crate::width::str_width(line_text(line).as_str());
         if used + 1 < line_width {
@@ -1102,13 +1112,16 @@ fn scroll_rail(
     total: usize,
     visible: usize,
     top: usize,
+    pad_top: usize,
     profile: Profile,
 ) -> Vec<(String, Style)> {
     if visible < 1 {
         return Vec::new();
     }
+    let _ = profile;
     let (thumb, start) = if total <= visible {
-        (visible, 0usize)
+        // padding rows above the list stay a plain gray track.
+        (visible.saturating_sub(pad_top), pad_top)
     } else if visible <= 1 {
         (1, 0usize)
     } else {
@@ -1123,8 +1136,20 @@ fn scroll_rail(
     };
     (0..visible)
         .map(|i| {
-            let status = row_statuses.get(i).map(String::as_str).unwrap_or("idle");
-            let mut style = status_style(status, profile);
+            let status = row_statuses
+                .get(top + i - pad_top.min(top + i))
+                .map(String::as_str)
+                .unwrap_or("idle");
+            // The rail carries the row status hue directly: working green,
+            // halted red, awaiting yellow, unknown cyan, idle grey.
+            let hue = match status {
+                "working" | "tool_call" | "subagents_running" | "bg_jobs_running" => 2,
+                "halted" => 1,
+                "awaiting_input" => 220,
+                "unknown" => 6,
+                _ => 8,
+            };
+            let mut style = Style::new().fg(Color::Indexed(hue));
             if total <= visible || (i >= start && i < start + thumb) {
                 style = style.add_modifier(Modifier::BOLD);
                 (RAIL_THUMB.to_string(), style)
@@ -1168,13 +1193,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         area
     };
-    let visible = visible_count(inner.height as u16);
+    // The footer owns the last inner row; the list fills the rest and stays
+    // bottom-anchored, so the filter line sits under the last row.
+    let visible = (inner.height as usize).saturating_sub(1).max(1);
     let cols = preview_cols(width);
     let split = split_active(width, height as u16, app.sessions.len()) && cols > 0;
     let list_width = if split { content_width(width) } else { width };
 
     let mut rows = list_frame_rows(app, visible, list_width);
-    rows.push(Line::from(""));
     rows.push(footer_line(app));
     if split {
         for row in &mut rows {
@@ -1203,23 +1229,44 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 /// Paint the rounded purple frame with the `agent-sesh` label, mirroring the
 /// fzf `--border rounded --border-label` chrome.
 fn draw_outer_frame(buf: &mut Buffer, area: Rect) {
-    let style = Style::new().fg(Color::Indexed(135));
+    // fzf draws its border in 59 and its label in 145; match both so the
+    // native frame and the fzf chrome share one look.
+    let style = Style::new().fg(Color::Indexed(59));
+    let label_style = Style::new().fg(Color::Indexed(145));
     let inner = area.width.saturating_sub(2) as usize;
     let label = " agent-sesh ";
-    let fill = inner.saturating_sub(1 + label.chars().count());
-    let top = format!("╭─{label}{}╮", "─".repeat(fill));
-    let bottom = format!("╰{}╯", "─".repeat(inner));
-    let put = |buf: &mut Buffer, x: u16, y: u16, text: &str| {
-        for (offset, ch) in text.chars().enumerate() {
-            let mut cell = ratatui::buffer::Cell::from(ch);
-            cell.set_style(style);
-            if let Some(slot) = buf.cell_mut((x + offset as u16, y)) {
-                *slot = cell;
-            }
+    let label_len = label.chars().count();
+    // fzf centers the label in the top border; mirror that.
+    let left = inner.saturating_sub(label_len) / 2;
+    let right = inner.saturating_sub(label_len).saturating_sub(left);
+    let top: Vec<(char, Style)> = "╭"
+        .chars()
+        .map(|c| (c, style))
+        .chain("─".repeat(left).chars().map(|c| (c, style)))
+        .chain(label.chars().map(|c| (c, label_style)))
+        .chain("─".repeat(right).chars().map(|c| (c, style)))
+        .chain("╮".chars().map(|c| (c, style)))
+        .collect();
+    for (offset, (ch, cell_style)) in top.into_iter().enumerate() {
+        let mut cell = ratatui::buffer::Cell::from(ch);
+        cell.set_style(cell_style);
+        if let Some(slot) = buf.cell_mut((area.x + offset as u16, area.y)) {
+            *slot = cell;
         }
-    };
-    put(buf, area.x, area.y, &top);
-    put(buf, area.x, area.y + area.height - 1, &bottom);
+    }
+    let bottom: Vec<(char, Style)> = "╰"
+        .chars()
+        .map(|c| (c, style))
+        .chain("─".repeat(inner).chars().map(|c| (c, style)))
+        .chain("╯".chars().map(|c| (c, style)))
+        .collect();
+    for (offset, (ch, cell_style)) in bottom.into_iter().enumerate() {
+        let mut cell = ratatui::buffer::Cell::from(ch);
+        cell.set_style(cell_style);
+        if let Some(slot) = buf.cell_mut((area.x + offset as u16, area.y + area.height - 1)) {
+            *slot = cell;
+        }
+    }
     let side = area.height.saturating_sub(2);
     for offset in 0..side {
         let y = area.y + 1 + offset;
@@ -1251,9 +1298,7 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, col
         u16::try_from(inner_w).unwrap_or(1),
         area.height,
     );
-    // Go lets the preview run one row past the inner area so the footer
-    // overwrites its last row; mirror that or the tail slice shifts by one.
-    let (body, faint) = preview_body(app, inner_w, (inner.height + 1).into());
+    let (body, faint) = preview_body(app, inner_w, inner.height as usize);
     let buf = frame.buffer_mut();
     clear(buf, inner);
     for (index, line) in body.iter().enumerate() {
@@ -1451,12 +1496,26 @@ impl Widget for LineCell {
             if room == 0 {
                 break;
             }
-            let text = clip_to_width(&span.content, room);
-            // Advance by the x ratatui itself used. Its width tables count
-            // nerd-font PUA as one column. Adding crate::width here would
-            // leave a phantom empty cell after every icon.
-            let (nx, _) = buf.set_stringn(x, area.y, &text, room, span.style);
-            x = nx;
+            // Write cell by cell and give every nerd-font PUA glyph a second
+            // placeholder cell. ratatui's width table counts PUA as one
+            // column, so set_stringn would pack the row tighter than the
+            // scorer's display columns and the highlight would land on the
+            // wrong glyphs.
+            for c in span.content.chars() {
+                if x >= area.right() {
+                    return;
+                }
+                let mut cell = ratatui::buffer::Cell::from(c);
+                cell.set_style(span.style);
+                buf[(x, area.y)] = cell;
+                x += 1;
+                if crate::width::rune_width(c) > 1 && x < area.right() {
+                    let mut cell = ratatui::buffer::Cell::from(' ');
+                    cell.set_style(span.style);
+                    buf[(x, area.y)] = cell;
+                    x += 1;
+                }
+            }
         }
     }
 }
