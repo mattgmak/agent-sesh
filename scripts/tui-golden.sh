@@ -1,4 +1,5 @@
 #!/bin/sh
+TMOUX_BIN=${TMUX_BIN:-tmux}
 # scripts/tui-golden.sh — byte-for-byte golden test for the picker TUI.
 #
 # The Go Bubble Tea picker and the Rust ratatui picker must render the SAME
@@ -100,7 +101,7 @@ fi
 # One exit path for the toy server and the run artifacts, so a hang or an
 # abort cannot leak either. tmux prefixes the socket path with TMUX_TMPDIR.
 cleanup() {
-  tmux -L "$SOCKET" kill-server 2>/dev/null || :
+  $TMOUX_BIN -L "$SOCKET" kill-server 2>/dev/null || :
   [ "$KEEP" = 1 ] && return 0
   rm -r "$RUN/state" 2>/dev/null || :
   rm -f "$RUN"/*.raw "$RUN"/*.txt "$RUN"/*.done 2>/dev/null || :
@@ -126,9 +127,12 @@ fi
 # --- fixture -----------------------------------------------------------------
 
 seed() {
-  tmux -L "$SOCKET" kill-server 2>/dev/null || :
+  $TMOUX_BIN -L "$SOCKET" kill-server 2>/dev/null || :
+  # A vtmux shim on some hosts leaves a stale socket directory behind and the
+  # real tmux server then dies at bind time.
+  rm -rf "$RUN/tmux-$(id -u)/$SOCKET.bin" 2>/dev/null || :
   rm -r "$RUN/state" 2>/dev/null || :
-  mkdir -p "$RUN/state/agent-sesh"
+  mkdir -p "$RUN/state/agent-sesh" "$RUN/tmux-$(id -u)"
   # Fixed pane content: each pane cats a fixture file, then sleeps. The output
   # stays in the pane, so both binaries capture the same preview, and the sleep
   # keeps the toy session alive for the whole run.
@@ -144,16 +148,16 @@ cat "$1"
 sleep 3600
 PI
   chmod +x "$RUN/bin/pi"
-  tmux -L "$SOCKET" new-session -d -s gold -n gold-a -x 200 -y 60 \
+  $TMOUX_BIN -L "$SOCKET" new-session -d -s gold -n gold-a -x 200 -y 60 \
     "$RUN/bin/pi $RUN/pane-a.txt"
-  tmux -L "$SOCKET" new-window -t gold: -n gold-b "$RUN/bin/pi $RUN/pane-b.txt"
-  tmux -L "$SOCKET" new-window -t gold: -n gold-c "$RUN/bin/pi $RUN/pane-c.txt"
+  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-b "$RUN/bin/pi $RUN/pane-b.txt"
+  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-c "$RUN/bin/pi $RUN/pane-c.txt"
   seed_registry
 }
 
 # seed_registry writes the fixture rows with the real pane ids substituted.
 seed_registry() {
-  set -- $(tmux -L "$SOCKET" list-panes -a -F "#{pane_id}")
+  set -- $($TMOUX_BIN -L "$SOCKET" list-panes -a -F "#{pane_id}")
   A=$1 B=$2 C=$3
   cp "$REPO/tests/golden/fixture/sessions.json" "$RUN/state/agent-sesh/sessions.json"
   say "seed panes: A=[$A] B=[$B] C=[$C]"
@@ -165,7 +169,7 @@ seed_registry() {
 # host, so every capture keeps them (-e) and the plain layer is derived by
 # stripping SGR codes here instead.
 capture_into() {
-  tmux -L "$SOCKET" capture-pane -e -p -t "$1" >"$2" 2>&1
+  $TMOUX_BIN -L "$SOCKET" capture-pane -e -p -t "$1" >"$2" 2>&1
 }
 
 plain() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" >"$2"; }
@@ -182,20 +186,20 @@ drive() {
   # Each binary sanitizes and rewrites the registry, so reseed before every
   # drive or the second binary reads a file the first one pruned.
   seed_registry
-  tmux -L "$SOCKET" kill-window -t "gold:g-$case_name" 2>/dev/null || :
-  tmux -L "$SOCKET" new-window -t gold: -n "g-$case_name" "$bin"
-  tmux -L "$SOCKET" resize-window -t "$w" -x "${case_name%x*}" -y "${case_name#*x}"
+  $TMOUX_BIN -L "$SOCKET" kill-window -t "gold:g-$case_name" 2>/dev/null || :
+  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n "g-$case_name" "$bin"
+  $TMOUX_BIN -L "$SOCKET" resize-window -t "$w" -x "${case_name%x*}" -y "${case_name#*x}"
   wait_for_frame
   capture_into "$w" "$RUN/$case_name.$tag.idle.raw"
-  tmux -L "$SOCKET" send-keys -t "$w" occ
+  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" occ
   sleep 1
   capture_into "$w" "$RUN/$case_name.$tag.query.raw"
-  tmux -L "$SOCKET" send-keys -t "$w" Down
+  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" Down
   sleep 1
   capture_into "$w" "$RUN/$case_name.$tag.scroll.raw"
-  tmux -L "$SOCKET" send-keys -t "$w" q
+  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" q
   sleep 0.5
-  tmux -L "$SOCKET" send-keys -t "$w" Escape q
+  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" Escape q
   sleep 1
 }
 
@@ -226,7 +230,7 @@ run_case() {
   (
     sleep "$CASE_TIMEOUT"
     kill -9 "$pid" 2>/dev/null || :
-    tmux -L "$SOCKET" kill-server 2>/dev/null || :
+    $TMOUX_BIN -L "$SOCKET" kill-server 2>/dev/null || :
   ) &
   watchdog=$!
   wait "$pid" 2>/dev/null || :

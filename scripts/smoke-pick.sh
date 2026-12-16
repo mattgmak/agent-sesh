@@ -47,7 +47,7 @@ fail() {
   printf '%s\n' "$CAPTURE" | sed 's/^/        /' | head -14
 }
 
-mkdir -p "$RUN/state/agent-sesh"
+mkdir -p "$RUN/state/agent-sesh" "$RUN/tmux-$(id -u)"
 export TMUX_TMPDIR=$TMOUX_TMPDIR
 # The picker shells out to `tmux list-panes` to prune dead rows, so point it at
 # the toy server too.
@@ -69,6 +69,7 @@ elif command -v nix >/dev/null 2>&1; then
   section build
   say "nix build .#agent-sesh-rust"
   if nix build --no-link --print-out-paths .#agent-sesh-rust >"$OUT" 2>&1; then
+    rm -f "$BIN"
     cp "$(tail -1 "$OUT")/bin/agent-sesh" "$BIN"
     pass "nix build"
   else
@@ -87,6 +88,9 @@ fi
 
 section fixture
 "$TMOUX_BIN" -L "$TMOUX_SOCKET" kill-server 2>/dev/null
+# A vtmux shim on some hosts leaves a stale socket directory behind and the
+# real tmux server then dies at bind time.
+rm -rf "$RUN/tmux-$(id -u)/$TMOUX_SOCKET.bin"
 REGISTRY=$RUN/state/agent-sesh/sessions.json
 # The picker prunes rows whose tmux target is gone, so seed the registry with a
 # pane id the toy server really has.
