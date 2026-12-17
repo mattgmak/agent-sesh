@@ -137,6 +137,8 @@ seed() {
   rm -rf "$RUN/tmux-$(id -u)/$SOCKET.bin" 2>/dev/null || :
   rm -r "$RUN/state" 2>/dev/null || :
   mkdir -p "$RUN/state/agent-sesh" "$RUN/tmux-$(id -u)"
+  # tmux rejects a socket dir it did not create with loose perms (devenv umask 022).
+  chmod 700 "$RUN/tmux-$(id -u)" 2>/dev/null || true
   # Fixed pane content: each pane cats a fixture file, then sleeps. The output
   # stays in the pane, so both binaries capture the same preview, and the sleep
   # keeps the toy session alive for the whole run.

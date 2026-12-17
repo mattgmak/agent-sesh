@@ -52,6 +52,8 @@ fail() {
 }
 
 mkdir -p "$RUN/state/agent-sesh" "$RUN/tmux-$(id -u)"
+# tmux rejects a socket dir it did not create with loose perms (devenv umask 022).
+chmod 700 "$RUN/tmux-$(id -u)" 2>/dev/null || true
 export TMUX_TMPDIR=$TMOUX_TMPDIR
 # The picker shells out to `tmux list-panes` to prune dead rows, so point it at
 # the toy server too.
