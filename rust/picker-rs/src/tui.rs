@@ -86,6 +86,18 @@ pub struct PreviewMsg {
     pub error: String,
 }
 
+/// Tests share the preview cache and the capture channel, so every preview
+/// test holds this lock and the cache tests stop racing each other.
+#[cfg(test)]
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+fn lock_tests() -> std::sync::MutexGuard<'static, ()> {
+    TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Which schedule branch picked the capture. Go `previewScheduleMode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewSchedule {
@@ -320,6 +332,14 @@ impl App {
         // The capture in flight keeps its receiver and its pending slot: its
         // message still clears the slot in take_preview, and dropping either
         // would freeze the guard on a stale pending target.
+        // A deferred capture has no receiver: its timer is the only thing
+        // that clears the slot. Clearing navigate_at above orphans it, so
+        // re-point the slot at the new target and re-arm the timer, else the
+        // pending guard blocks every later fetch for good.
+        if !self.preview.pending.is_empty() && self.preview.inflight.is_none() {
+            self.preview.pending = target.to_string();
+            self.preview.navigate_at = Some(Instant::now() + PREVIEW_NAVIGATE_DEBOUNCE);
+        }
         self.preview.loading = false;
     }
 
@@ -379,6 +399,11 @@ impl App {
             // guard blocks every later fetch for good.
             if matches!(recv, Err(mpsc::TryRecvError::Disconnected)) {
                 self.preview.pending.clear();
+                self.preview.navigate_at = None;
+                self.preview.loading = false;
+                // Reschedule: the stale floor defers the retry behind the
+                // tick, so a dead worker does not strand the pane.
+                self.schedule_preview(PreviewSchedule::Normal);
                 return false;
             }
             self.preview.inflight = Some(rx);
@@ -390,6 +415,9 @@ impl App {
             self.preview.pending.clear();
         }
         if msg.seq != self.preview.seq {
+            // A dropped capture must not stick the loading placeholder: the
+            // reschedule below re-arms the fetch either way.
+            self.preview.loading = false;
             if self.preview.pending.is_empty() {
                 self.schedule_preview(PreviewSchedule::Normal);
             }
@@ -2550,6 +2578,7 @@ mod schedule {
     /// never stares at "Loading preview..." while the capture runs.
     #[test]
     fn a_switch_adopts_the_cached_capture() {
+        let _g = lock_tests();
         store_preview_capture("%9", "cached body");
         let mut app = app_with(&["%1", "%9"]);
         app.preview.target = "%1".to_string();
@@ -2567,6 +2596,7 @@ mod schedule {
     /// One capture at a time. A key burst must not start a second tmux call.
     #[test]
     fn a_pending_capture_drops_the_queued_one() {
+        let _g = lock_tests();
         let mut app = app_with(&["%1", "%2"]);
         app.schedule_preview(PreviewSchedule::Immediate);
         assert_eq!(app.preview.pending, "%1");
@@ -2585,6 +2615,7 @@ mod schedule {
     /// A navigate schedules the capture 200 ms out instead of running it now.
     #[test]
     fn navigate_defers_the_fetch() {
+        let _g = lock_tests();
         store_preview_capture("%9", "cached body");
         let mut app = app_with(&["%1", "%9"]);
         app.preview.target = "%1".to_string();
@@ -2599,6 +2630,7 @@ mod schedule {
     /// The 1200 ms floor keeps a repeat refresh off the tmux call.
     #[test]
     fn min_refresh_interval_defers_a_repeat() {
+        let _g = lock_tests();
         let mut app = app_with(&["%1"]);
         app.schedule_preview(PreviewSchedule::Immediate);
         app.preview.pending.clear();
@@ -2611,6 +2643,7 @@ mod schedule {
     /// A stale capture must not overwrite a newer one.
     #[test]
     fn a_stale_seq_is_dropped() {
+        let _g = lock_tests();
         let mut app = app_with(&["%1"]);
         app.schedule_preview(PreviewSchedule::Immediate);
         app.preview.seq += 1;
@@ -2619,8 +2652,210 @@ mod schedule {
 
     #[test]
     fn the_content_key_tracks_the_bytes() {
+        let _g = lock_tests();
         assert_eq!(preview_content_key("abc"), preview_content_key("abc"));
         assert_ne!(preview_content_key("abc"), preview_content_key("abd"));
+    }
+
+    /// Drain the capture channel until a capture lands or the timeout hits.
+    /// The worker runs a real tmux call, so the tests pump instead of sleeping
+    /// a fixed amount.
+    fn pump(app: &mut App, timeout_ms: u64) {
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        while Instant::now() < deadline {
+            if app.take_preview() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Startup: the first capture marks the pane loading, and the capture
+    /// that lands clears the placeholder.
+    #[test]
+    fn startup_loads_then_clears_the_placeholder() {
+        let _g = lock_tests();
+        let mut app = app_with(&["%p1"]);
+        app.schedule_preview(PreviewSchedule::Immediate);
+        assert_eq!(app.preview.pending, "%p1");
+        assert!(
+            app.preview.loading,
+            "content is empty, the placeholder shows"
+        );
+        pump(&mut app, 4000);
+        assert!(
+            !app.preview.loading,
+            "the landed capture clears the placeholder"
+        );
+    }
+
+    /// Typing a query defers the fetch behind the navigate debounce. A second
+    /// navigate must re-point the pending slot, not orphan it: the guard
+    /// would block every later fetch for good.
+    #[test]
+    fn adopt_after_a_defer_repoints_the_pending_slot() {
+        let _g = lock_tests();
+        store_preview_capture("%p3", "cached p3");
+        let mut app = app_with(&["%p2", "%p3", "%p4"]);
+        app.preview.target = "%p2".to_string();
+        app.preview.content = "stale body".to_string();
+        app.cursor = 1;
+        app.schedule_preview(PreviewSchedule::Navigate);
+        assert_eq!(app.preview.pending, "%p3");
+        assert!(app.preview.navigate_at.is_some());
+        app.cursor = 2;
+        app.schedule_preview(PreviewSchedule::Navigate);
+        assert_eq!(
+            app.preview.pending, "%p4",
+            "the orphan follows the selection"
+        );
+        assert!(app.preview.navigate_at.is_some(), "the timer re-arms");
+        app.preview.navigate_at = Some(Instant::now() - Duration::from_secs(1));
+        app.preview_tick();
+        assert_eq!(app.preview.pending, "%p4");
+        assert!(app.preview.inflight.is_some(), "the tick fires the fetch");
+        pump(&mut app, 4000);
+    }
+
+    /// The navigate debounce and the 1200 ms floor share the timer: a
+    /// deferred fetch must fire from the tick once the timer expires.
+    #[test]
+    fn the_debounce_timer_fires_the_fetch() {
+        let _g = lock_tests();
+        let mut app = app_with(&["%p5"]);
+        app.schedule_preview(PreviewSchedule::Immediate);
+        pump(&mut app, 4000);
+        app.preview.pending.clear();
+        app.preview.inflight = None;
+        app.preview.last_fetch = Some(Instant::now());
+        app.schedule_preview(PreviewSchedule::Normal);
+        assert!(app.preview.navigate_at.is_some(), "the floor defers");
+        assert!(app.preview.inflight.is_none());
+        app.preview.navigate_at = Some(Instant::now() - Duration::from_secs(1));
+        app.preview_tick();
+        assert!(app.preview.inflight.is_some(), "the tick starts the fetch");
+        pump(&mut app, 4000);
+    }
+
+    /// A navigation burst keeps one capture in flight. When it lands, the
+    /// new selection must still get a fetch.
+    #[test]
+    fn a_navigation_burst_recovers_after_the_capture_lands() {
+        let _g = lock_tests();
+        let mut app = app_with(&["%p6", "%p7", "%p8"]);
+        app.schedule_preview(PreviewSchedule::Immediate);
+        app.move_cursor(1);
+        app.move_cursor(1);
+        assert_eq!(app.preview.pending, "%p6", "the burst drops the queue");
+        pump(&mut app, 4000);
+        assert!(
+            !app.preview.pending.is_empty() || app.preview.navigate_at.is_some(),
+            "the new selection still gets a fetch"
+        );
+        app.preview.navigate_at = Some(Instant::now() - Duration::from_secs(1));
+        app.preview.inflight = None;
+        app.preview_tick();
+        assert!(app.preview.inflight.is_some());
+        pump(&mut app, 4000);
+    }
+
+    /// Filtering to zero rows resets every preview slot, and filtering back
+    /// schedules a fetch again.
+    #[test]
+    fn zero_rows_reset_and_recover() {
+        let _g = lock_tests();
+        let mut app = app_with(&["%p9", "%p10"]);
+        app.schedule_preview(PreviewSchedule::Immediate);
+        app.filter = "zzzz-none".to_string();
+        app.reconcile();
+        assert!(app.visible.is_empty());
+        assert!(app.preview.pending.is_empty());
+        assert!(app.preview.content.is_empty());
+        assert!(app.preview.navigate_at.is_none());
+        assert!(app.preview.inflight.is_none());
+        assert!(!app.preview.loading);
+        app.filter.clear();
+        app.reconcile();
+        assert!(
+            !app.preview.pending.is_empty() || app.preview.navigate_at.is_some(),
+            "the recovery schedules a fetch"
+        );
+        pump(&mut app, 4000);
+    }
+
+    /// A stale capture must not freeze the loading placeholder.
+    #[test]
+    fn a_stale_capture_clears_the_loading_flag() {
+        let _g = lock_tests();
+        let mut app = app_with(&["%p11"]);
+        app.schedule_preview(PreviewSchedule::Immediate);
+        app.preview.seq += 1;
+        pump(&mut app, 4000);
+        assert!(
+            !app.preview.loading,
+            "a dropped capture must not stick the placeholder"
+        );
+    }
+
+    /// A row whose target no longer resolves must show the error, not stick
+    /// on the loading placeholder.
+    #[test]
+    fn an_unresolvable_target_shows_an_error() {
+        let _g = lock_tests();
+        let mut app = app_with(&["%pdead"]);
+        app.schedule_preview(PreviewSchedule::Immediate);
+        pump(&mut app, 4000);
+        assert!(!app.preview.loading);
+        assert!(!app.preview.error.is_empty(), "the capture error surfaces");
+        let (body, _) = preview_body(&app, 40, 5);
+        assert!(body.join(" ").contains("Preview unavailable"), "{body:?}");
+    }
+
+    /// Rename entry and exit must not strand the preview: a schedule after
+    /// the exit still runs.
+    #[test]
+    fn rename_entry_and_exit_keep_the_schedule_alive() {
+        let _g = lock_tests();
+        let mut app = app_with(&["%p12", "%p13"]);
+        app.start_rename();
+        assert_eq!(app.mode, Mode::Rename);
+        app.mode = Mode::Normal;
+        app.rename.clear();
+        app.schedule_preview(PreviewSchedule::Immediate);
+        pump(&mut app, 4000);
+        assert!(!app.preview.loading);
+    }
+
+    /// A resize while a capture is in flight must not strand the pending
+    /// slot: the capture clears it, and the new size schedules the next
+    /// fetch. A small terminal turns the split off and resets every slot.
+    #[test]
+    fn resize_during_a_capture_recovers() {
+        let _g = lock_tests();
+        let mut app = app_with(&["%p14"]);
+        app.schedule_preview(PreviewSchedule::Immediate);
+        app.size = (100, 30);
+        app.schedule_preview(PreviewSchedule::Normal);
+        assert_eq!(app.preview.pending, "%p14", "the guard holds the capture");
+        pump(&mut app, 4000);
+        assert!(
+            app.preview.pending.is_empty(),
+            "the capture clears the slot"
+        );
+        assert!(!app.preview.loading);
+        // A resize after the capture lands must arm the deferred refresh.
+        app.preview.last_fetch = Some(Instant::now());
+        app.size = (120, 36);
+        app.schedule_preview(PreviewSchedule::Normal);
+        assert!(
+            app.preview.navigate_at.is_some(),
+            "the resize schedules the next fetch"
+        );
+        app.size = (60, 40);
+        app.schedule_preview(PreviewSchedule::Normal);
+        assert!(app.preview.pending.is_empty());
+        assert!(app.preview.content.is_empty());
+        assert!(app.preview.inflight.is_none());
     }
 }
 
