@@ -108,6 +108,12 @@
       sh scripts/tui-golden.sh
       echo "ok"
 
+      # The preview stability drive walks the whole lifecycle on a private
+      # socket and asserts the preview region after every step.
+      echo "=== tui-preview-stable ==="
+      sh scripts/tui-preview-stable.sh
+      echo "ok"
+
       echo "All checks passed."
     '';
   };
