@@ -74,14 +74,16 @@ ui_window() {
   printf '%s %s\n' "$id" "$name"
 }
 
-# close_window <window-id> — send Escape then q, wait up to 5 s for the window.
-# fzf starts in insert mode, where q only types into the query, so Escape runs
-# first to reach normal mode, where q is bound to abort.
+# close_window <window-id> — send Escape, Escape then ctrl-c, wait up to 5 s.
+# fzf starts in insert mode, where Escape only leaves insert mode. Two
+# Escapes clear the native picker query and quit it. ctrl-c aborts fzf too.
 close_window() {
   id=$1
   $TMOUX_BIN -S "$SOCKET" send-keys -t "$id" Escape 2>/dev/null
   sleep 0.5
-  $TMOUX_BIN -S "$SOCKET" send-keys -t "$id" q 2>/dev/null
+  $TMOUX_BIN -S "$SOCKET" send-keys -t "$id" Escape 2>/dev/null
+  sleep 0.5
+  $TMOUX_BIN -S "$SOCKET" send-keys -t "$id" C-c 2>/dev/null
   n=0
   while [ "$n" -lt 25 ]; do
     $TMOUX_BIN -S "$SOCKET" list-windows -a -F '#{window_id}' 2>/dev/null | grep -qx "$id" || return 0
@@ -140,9 +142,9 @@ if win=$(ui_window tui "$BIN"); then
   done
   [ "$n" -lt 75 ] || fail "highlights the typed query"
   if close_window "${win%% *}"; then
-    pass "q quits the picker"
+    pass "esc quits the picker"
   else
-    fail "q quits the picker"
+    fail "esc quits the picker"
   fi
 else
   fail "start the picker in a window"
@@ -155,9 +157,9 @@ elif win=$(ui_window fzf "env AGENT_SESH_FZF=1 AGENT_SESH_FZF_WINDOW=inline $BIN
   check "$win" "fzf draws its prompt" ">"
   check "$win" "fzf lists a session" e2e
   if close_window "${win%% *}"; then
-    pass "q aborts fzf"
+    pass "ctrl-c aborts fzf"
   else
-    fail "q aborts fzf"
+    fail "ctrl-c aborts fzf"
   fi
 else
   fail "start fzf in a window"

@@ -197,15 +197,17 @@ drive() {
   $TMOUX_BIN -L "$SOCKET" resize-window -t "$w" -x "${case_name%x*}" -y "${case_name#*x}"
   wait_for_frame
   capture_into "$w" "$RUN/$case_name.$tag.idle.raw"
-  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" occ
+  # q/k/j type into the query now, so the query carries them.
+  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" qkj
   sleep 1
   capture_into "$w" "$RUN/$case_name.$tag.query.raw"
   $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" Down
   sleep 1
   capture_into "$w" "$RUN/$case_name.$tag.scroll.raw"
-  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" q
+  # Esc clears the query first, then quits.
+  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" Escape
   sleep 0.5
-  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" Escape q
+  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" Escape
   sleep 1
 }
 

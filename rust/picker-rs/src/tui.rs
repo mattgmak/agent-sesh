@@ -1665,9 +1665,6 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         KeyCode::Char('c') if ctrl => {
             app.quitting = true;
         }
-        KeyCode::Char('q') if !ctrl && app.mode == Mode::Normal => {
-            app.quitting = true;
-        }
         KeyCode::Esc => {
             if app.mode == Mode::Rename {
                 app.mode = Mode::Normal;
@@ -1679,10 +1676,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                 app.quitting = true;
             }
         }
-        KeyCode::Up | KeyCode::Char('k') if !ctrl => app.move_cursor(1),
+        KeyCode::Up => app.move_cursor(1),
         KeyCode::Char('p') if ctrl => app.move_cursor(1),
         KeyCode::Tab if shift => app.move_cursor(1),
-        KeyCode::Down | KeyCode::Char('j') if !ctrl => app.move_cursor(-1),
+        KeyCode::Down => app.move_cursor(-1),
         KeyCode::Char('n') if ctrl => app.move_cursor(-1),
         KeyCode::Tab if !shift => app.move_cursor(-1),
         KeyCode::Enter => {
@@ -2095,6 +2092,15 @@ mod tests {
             &mut app,
             KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
         );
+        assert!(
+            app.filter.ends_with('q'),
+            "q types into the query: {}",
+            app.filter
+        );
+        assert!(!app.quitting);
+        handle_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.filter, "", "esc clears the query");
+        handle_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.quitting);
     }
 

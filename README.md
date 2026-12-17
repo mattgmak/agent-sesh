@@ -122,7 +122,7 @@ bind-key -T prefix a display-popup -E -b rounded -T "agent-sesh" -w 90% -h 90% "
 | `ctrl+x` | kill the highlighted pane |
 | `ctrl+X` | kill the highlighted session |
 | `ctrl+r` | rename session (stub) |
-| `q` / `ctrl+c` / `esc` | quit |
+| `ctrl+c` / `esc` | quit |
 
 ### CLI
 
