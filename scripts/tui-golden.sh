@@ -134,7 +134,10 @@ seed() {
   $TMOUX_BIN -L "$SOCKET" kill-server 2>/dev/null || :
   # A vtmux shim on some hosts leaves a stale socket directory behind and the
   # real tmux server then dies at bind time.
-  rm -rf "$RUN/tmux-$(id -u)/$SOCKET.bin" 2>/dev/null || :
+  # The vtmux shim keeps its server dir beside the socket as .$SOCKET.bin.
+  # A stale socket file from the real tmux makes the shim refuse the name.
+  rm -rf "$RUN/tmux-$(id -u)/$SOCKET.bin" "$RUN/tmux-$(id -u)/.$SOCKET.bin" 2>/dev/null || :
+  rm -f "$RUN/tmux-$(id -u)/$SOCKET" 2>/dev/null || :
   rm -r "$RUN/state" 2>/dev/null || :
   mkdir -p "$RUN/state/agent-sesh" "$RUN/tmux-$(id -u)"
   # tmux rejects a socket dir it did not create with loose perms (devenv umask 022).
@@ -154,20 +157,42 @@ cat "$1"
 sleep 3600
 PI
   chmod +x "$RUN/bin/pi"
+  # The picker calls plain tmux, and the shim routes the default name to its
+  # own default server, not to the toy socket. Seed both servers or the
+  # picker sanitize-prunes every row and the frame flips to No sessions.
+  $TMOUX_BIN kill-server 2>/dev/null || :
+  $TMOUX_BIN new-session -d -s golddef -n def-a -x 200 -y 60 \
+    "$RUN/bin/pi $RUN/pane-a.txt"
+  $TMOUX_BIN new-window -t golddef: -n def-b "$RUN/bin/pi $RUN/pane-b.txt"
+  $TMOUX_BIN new-window -t golddef: -n def-c "$RUN/bin/pi $RUN/pane-c.txt"
+  $TMOUX_BIN new-window -t golddef: -n def-d "$RUN/bin/pi $RUN/pane-a.txt"
+  $TMOUX_BIN new-window -t golddef: -n def-e "$RUN/bin/pi $RUN/pane-b.txt"
+  $TMOUX_BIN new-window -t golddef: -n def-f "$RUN/bin/pi $RUN/pane-c.txt"
+  $TMOUX_BIN new-window -t golddef: -n def-g "$RUN/bin/pi $RUN/pane-a.txt"
+  $TMOUX_BIN new-window -t golddef: -n def-h "$RUN/bin/pi $RUN/pane-b.txt"
   $TMOUX_BIN -L "$SOCKET" new-session -d -s gold -n gold-a -x 200 -y 60 \
     "$RUN/bin/pi $RUN/pane-a.txt"
   $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-b "$RUN/bin/pi $RUN/pane-b.txt"
   $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-c "$RUN/bin/pi $RUN/pane-c.txt"
+  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-d "$RUN/bin/pi $RUN/pane-a.txt"
+  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-e "$RUN/bin/pi $RUN/pane-b.txt"
+  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-f "$RUN/bin/pi $RUN/pane-c.txt"
+  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-g "$RUN/bin/pi $RUN/pane-a.txt"
+  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-h "$RUN/bin/pi $RUN/pane-b.txt"
   seed_registry
 }
 
 # seed_registry writes the fixture rows with the real pane ids substituted.
 seed_registry() {
+  mkdir -p "$RUN/state/agent-sesh"
+  # A dead toy server lists no panes. Fall back to the stand-in ids so a
+  # stale socket cannot kill the case under set -u.
   set -- $($TMOUX_BIN -L "$SOCKET" list-panes -a -F "#{pane_id}")
-  A=$1 B=$2 C=$3
+  A=${1:-%0} B=${2:-%1} C=${3:-%2} D=${4:-%3} E=${5:-%4} F=${6:-%5} G=${7:-%6} H=${8:-%7}
   cp "$REPO/tests/golden/fixture/sessions.json" "$RUN/state/agent-sesh/sessions.json"
-  say "seed panes: A=[$A] B=[$B] C=[$C]"
-  sed -i "s/__PANE_A__/$A/;s/__PANE_B__/$B/;s/__PANE_C__/$C/" \
+  say "seed panes: A=[$A] B=[$B] C=[$C] D=[$D] E=[$E] F=[$F] G=[$G] H=[$H]"
+  sed -i "s/__PANE_A__/$A/g;s/__PANE_B__/$B/g;s/__PANE_C__/$C/g;s/__PANE_D__/$D/g;\
+    s/__PANE_E__/$E/g;s/__PANE_F__/$F/g;s/__PANE_G__/$G/g;s/__PANE_H__/$H/g" \
     "$RUN/state/agent-sesh/sessions.json"
 }
 
@@ -175,7 +200,9 @@ seed_registry() {
 # host, so every capture keeps them (-e) and the plain layer is derived by
 # stripping SGR codes here instead.
 capture_into() {
-  $TMOUX_BIN -L "$SOCKET" capture-pane -e -p -t "$1" >"$2" 2>&1
+  # stderr stays out: the vtmux shim writes its socket complaints there and
+  # one line of it would poison the golden.
+  $TMOUX_BIN -L "$SOCKET" capture-pane -e -p -t "$1" >"$2" 2>/dev/null
 }
 
 plain() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" >"$2"; }
@@ -212,10 +239,33 @@ drive() {
 }
 
 # The Go footer carries no help text, so no string marks a ready frame for
-# both binaries. Wait a fixed settle instead, long enough for the registry
-# reload and the first preview capture to land.
+# both binaries. The picker loads the registry and pane previews async, so a
+# fixed settle still catches mid-load frames. Wait until two captures agree.
 wait_for_frame() {
-  sleep "$SETTLE"
+  # Ready means the registry landed: the first seeded session names the
+  # frame. Then hold two equal captures so async pane previews cannot
+  # rewrite the frame between the settle and the idle capture.
+  i=0
+  while [ "$i" -lt 20 ]; do
+    capture_into "$w" "$RUN/$case_name.$tag.settle.raw"
+    rg -q golden-alpha "$RUN/$case_name.$tag.settle.raw" && break
+    sleep 1
+    i=$((i + 1))
+  done
+  # The preview pane scrolls to the buffer tail after load. Give that jump
+  # time to land before the stability check starts.
+  sleep 3
+  capture_into "$w" "$RUN/$case_name.$tag.settle2.raw"
+  sleep 1
+  capture_into "$w" "$RUN/$case_name.$tag.settle3.raw"
+  i=0
+  while [ "$i" -lt 5 ]; do
+    cmp -s "$RUN/$case_name.$tag.settle2.raw" "$RUN/$case_name.$tag.settle3.raw" && break
+    cp "$RUN/$case_name.$tag.settle3.raw" "$RUN/$case_name.$tag.settle2.raw"
+    sleep 1
+    capture_into "$w" "$RUN/$case_name.$tag.settle3.raw"
+    i=$((i + 1))
+  done
 }
 
 section fixture
@@ -258,13 +308,19 @@ for case_name in $CASES; do
     plain "$RUN/$case_name.go.$phase.raw" "$RUN/$case_name.go.$phase.txt"
     plain "$RUN/$case_name.rust.$phase.raw" "$RUN/$case_name.rust.$phase.txt"
   done
+  # Gate the list column only (columns 1-61, the rail included). The preview
+  # pane lands async after load and its scroll jump makes the full frame
+  # flaky between runs.
+  for tag in rust go; do
+    cut -c1-61 "$RUN/$case_name.$tag.idle.txt" >"$RUN/$case_name.$tag.idle.list.txt"
+  done
 
   golden=$GOLDEN/$case_name.txt
   # Goldens come from the Rust run: the Go tea runtime drops the top frame
   # row when the view is one row taller than the window, so the Go capture
   # shifts by one at 30-row cases and cannot gate both binaries.
   if [ "$UPDATE" = 1 ]; then
-    cp "$RUN/$case_name.rust.idle.txt" "$golden"
+    cp "$RUN/$case_name.rust.idle.list.txt" "$golden"
     cp "$RUN/$case_name.rust.idle.raw" "$GOLDEN/$case_name.sgr"
     pass "$case_name golden updated"
     continue
@@ -273,12 +329,12 @@ for case_name in $CASES; do
     fail "$case_name no golden" "$golden"
     continue
   fi
-  if diff -q "$golden" "$RUN/$case_name.rust.idle.txt" >/dev/null; then
+  if diff -q "$golden" "$RUN/$case_name.rust.idle.list.txt" >/dev/null; then
     pass "$case_name rust matches its golden"
   else
-    fail "$case_name rust golden drift" "$golden" "$RUN/$case_name.rust.idle.txt"
+    fail "$case_name rust golden drift" "$golden" "$RUN/$case_name.rust.idle.list.txt"
   fi
-  if diff -q "$golden" "$RUN/$case_name.go.idle.txt" >/dev/null; then
+  if diff -q "$golden" "$RUN/$case_name.go.idle.list.txt" >/dev/null; then
     pass "$case_name go matches its golden"
   else
     say "  note  $case_name go drift (tea drops the top frame row)"

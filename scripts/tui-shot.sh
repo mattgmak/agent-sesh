@@ -145,6 +145,8 @@ seed() {
   printf 'agent-sesh golden fixture pane B\n' > "$RUN/pane-b.txt"
   printf 'agent-sesh golden fixture pane C\n' > "$RUN/pane-c.txt"
   sed -e "s/__PANE_A__/%0/g" -e "s/__PANE_B__/%1/g" -e "s/__PANE_C__/%2/g" \
+    -e "s/__PANE_D__/%3/g" -e "s/__PANE_E__/%4/g" -e "s/__PANE_F__/%5/g" \
+    -e "s/__PANE_G__/%6/g" -e "s/__PANE_H__/%7/g" \
     "$REPO/tests/golden/fixture/sessions.json" > "$RUN/state/agent-sesh/sessions.json"
   "$TMUX_REAL" -f /dev/null -L "$SOCK_TOY" new-session -d -s shot -x "$WIDTH" \
     -y "$HEIGHT" "$RUN/bin/pi" "$RUN/pane-a.txt" || :
@@ -152,6 +154,16 @@ seed() {
     -y "$HEIGHT" "$RUN/bin/pi" "$RUN/pane-b.txt" || :
   "$TMUX_REAL" -f /dev/null -L "$SOCK_TOY" new-session -d -s shot-c -x "$WIDTH" \
     -y "$HEIGHT" "$RUN/bin/pi" "$RUN/pane-c.txt" || :
+  "$TMUX_REAL" -f /dev/null -L "$SOCK_TOY" new-session -d -s shot-d -x "$WIDTH" \
+    -y "$HEIGHT" "$RUN/bin/pi" "$RUN/pane-a.txt" || :
+  "$TMUX_REAL" -f /dev/null -L "$SOCK_TOY" new-session -d -s shot-e -x "$WIDTH" \
+    -y "$HEIGHT" "$RUN/bin/pi" "$RUN/pane-b.txt" || :
+  "$TMUX_REAL" -f /dev/null -L "$SOCK_TOY" new-session -d -s shot-f -x "$WIDTH" \
+    -y "$HEIGHT" "$RUN/bin/pi" "$RUN/pane-c.txt" || :
+  "$TMUX_REAL" -f /dev/null -L "$SOCK_TOY" new-session -d -s shot-g -x "$WIDTH" \
+    -y "$HEIGHT" "$RUN/bin/pi" "$RUN/pane-a.txt" || :
+  "$TMUX_REAL" -f /dev/null -L "$SOCK_TOY" new-session -d -s shot-h -x "$WIDTH" \
+    -y "$HEIGHT" "$RUN/bin/pi" "$RUN/pane-b.txt" || :
 }
 
 cleanup() {
