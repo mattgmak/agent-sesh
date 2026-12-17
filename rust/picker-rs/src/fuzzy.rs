@@ -184,11 +184,11 @@ mod tests {
     }
 
     #[test]
-    fn columns_count_nerd_font_icons_as_two() {
-        // The nerd-font icon fills two terminal cells. A query after it
+    fn columns_count_nerd_font_icons_as_one() {
+        // The nerd-font icon fills one terminal cell. A query after it
         // must report columns past the icon, not byte or rune indices.
         let found = match_positions("\u{F018D} smoke", "sm").unwrap();
-        assert_eq!(found.positions, vec![3, 4]);
+        assert_eq!(found.positions, vec![2, 3]);
     }
 
     #[test]

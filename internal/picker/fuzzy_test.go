@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/compat"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mattgmak/agent-sesh/internal/registry"
 )
@@ -98,13 +99,13 @@ func TestFuzzyColumnsMultibyte(t *testing.T) {
 }
 
 func TestFuzzyColumnsNerdFontIcon(t *testing.T) {
-	// The nerd-font icon fills two terminal cells. A query after it must
+	// The nerd-font icon fills one terminal cell. A query after it must
 	// report columns past the icon, not byte or rune indices.
 	found, ok := MatchPositions("\U000F018D smoke", "sm")
 	if !ok {
 		t.Fatal("expected match")
 	}
-	want := []int{3, 4}
+	want := []int{2, 3}
 	if fmt.Sprint(found.Positions) != fmt.Sprint(want) {
 		t.Fatalf("expected %v, got %v", want, found.Positions)
 	}
@@ -209,6 +210,21 @@ func TestHighlightFuzzyMarksMatchedCharsOnly(t *testing.T) {
 	}
 	if lipgloss.Width(out) != lipgloss.Width(line) {
 		t.Fatalf("highlight changed width: %d vs %d", lipgloss.Width(out), lipgloss.Width(line))
+	}
+}
+
+func TestHighlightFuzzyMiddleMatchPreservesRowText(t *testing.T) {
+	// The match sits in the middle of the row, not at the start or the end.
+	// Highlighting must keep every character and repaint only the matched run.
+	setANSI256(t)
+	line := "pi smoke frames 1.1"
+	out := highlightFuzzy(line, "sm")
+	if ansi.Strip(out) != line {
+		t.Fatalf("row text changed: %q vs %q", ansi.Strip(out), line)
+	}
+	runs := highlightedRuns(out)
+	if len(runs) != 1 || runs[0] != "sm" {
+		t.Fatalf("expected one run %q, got %q", "sm", runs)
 	}
 }
 

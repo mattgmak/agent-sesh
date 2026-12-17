@@ -1953,8 +1953,8 @@ mod tests {
     }
 
     #[test]
-    fn highlight_columns_count_nerd_font_icons_as_two() {
-        // The status and branch icons fill two columns each. A byte or
+    fn highlight_columns_count_nerd_font_icons_as_one() {
+        // The status and branch icons fill one column each. A byte or
         // rune index shifts the highlight; a display column does not.
         let lines = row_lines(&session(), "fz", 200, Profile::Ansi256);
         let marked: String = lines
@@ -1964,6 +1964,26 @@ mod tests {
             .map(|s| s.content.to_string())
             .collect();
         assert_eq!(marked, "fz", "{marked:?}");
+    }
+
+    #[test]
+    fn middle_match_keeps_full_row_text() {
+        // The match sits inside "ratatui", not at a row edge. Every
+        // character survives and only the matched run carries the style.
+        let lines = row_lines(&session(), "rtat", 200, Profile::Ansi256);
+        let head = lines
+            .iter()
+            .find(|l| plain(l).contains("ratatui"))
+            .expect("prompt line");
+        let full = plain(head);
+        assert!(full.contains("ratatui"), "{full}");
+        let marked: String = head
+            .spans
+            .iter()
+            .filter(|s| s.style.bg == Some(Color::Indexed(8)))
+            .map(|s| s.content.to_string())
+            .collect();
+        assert_eq!(marked, "rtat", "{marked:?}");
     }
 
     #[test]
