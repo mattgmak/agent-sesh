@@ -110,19 +110,27 @@ const PREVIEW_MIN_REFRESH: Duration = Duration::from_millis(1200);
 const PREVIEW_NAVIGATE_DEBOUNCE: Duration = Duration::from_millis(200);
 const PREVIEW_LIVE_REFRESH: Duration = Duration::from_millis(500);
 
-/// Go `previewCache`: one capture for the selected target, keyed by its bytes.
+/// Go `previewCache`: the last capture of every target the picker saw, keyed
+/// by its bytes. Keeping one entry per target makes a switch back cheap: the
+/// pane the user left keeps its capture, so the picker shows that capture
+/// instead of the placeholder while the new capture runs.
+const PREVIEW_CACHE_LIMIT: usize = 8;
+
 static PREVIEW_CACHE: Mutex<PreviewCache> = Mutex::new(PreviewCache {
-    target: String::new(),
-    key: 0,
-    content: String::new(),
-    valid: false,
+    order: Vec::new(),
+    entries: Vec::new(),
 });
 
-struct PreviewCache {
+struct PreviewCacheEntry {
     target: String,
     key: u64,
     content: String,
-    valid: bool,
+}
+
+struct PreviewCache {
+    /// Insertion order, oldest first. Drives the eviction.
+    order: Vec<String>,
+    entries: Vec<PreviewCacheEntry>,
 }
 
 fn preview_content_key(content: &str) -> u64 {
@@ -138,21 +146,58 @@ fn cached_preview(target: &str) -> (String, u64) {
     let cache = PREVIEW_CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if cache.valid && cache.target == target {
-        (cache.content.clone(), cache.key)
-    } else {
-        (String::new(), 0)
+    match cache.entries.iter().find(|e| e.target == target) {
+        Some(entry) => (entry.content.clone(), entry.key),
+        None => (String::new(), 0),
     }
+}
+
+/// Go `previewHasContent`: a stored capture with text in it. The preview pane
+/// shows the placeholder only when this is false.
+fn preview_has_content(target: &str) -> bool {
+    let cache = PREVIEW_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache
+        .entries
+        .iter()
+        .find(|e| e.target == target)
+        .is_some_and(|e| !e.content.trim().is_empty())
 }
 
 fn store_preview_capture(target: &str, content: &str) {
     let mut cache = PREVIEW_CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    cache.target = target.to_string();
-    cache.key = preview_content_key(content);
-    cache.content = content.to_string();
-    cache.valid = true;
+    let key = preview_content_key(content);
+    if let Some(entry) = cache.entries.iter_mut().find(|e| e.target == target) {
+        // Same bytes: the cached render still serves, nothing to store.
+        if entry.key == key {
+            return;
+        }
+        entry.key = key;
+        entry.content = content.to_string();
+        return;
+    }
+    cache.order.push(target.to_string());
+    cache.entries.push(PreviewCacheEntry {
+        target: target.to_string(),
+        key,
+        content: content.to_string(),
+    });
+    while cache.order.len() > PREVIEW_CACHE_LIMIT {
+        let drop = cache.order.remove(0);
+        cache.entries.retain(|e| e.target != drop);
+    }
+}
+
+#[cfg(test)]
+fn invalidate_preview_cache(target: &str) {
+    let mut cache = PREVIEW_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.order.retain(|t| t != target);
+    cache.entries.retain(|e| e.target != target);
 }
 
 impl Default for Preview {
@@ -348,7 +393,8 @@ impl App {
         self.preview.pending = target.to_string();
         self.preview.last_fetch = Some(Instant::now());
         self.preview.navigate_at = None;
-        self.preview.loading = self.preview.content.is_empty();
+        // The placeholder shows only when the target has no stored capture.
+        self.preview.loading = !preview_has_content(target);
         let seq = self.preview.seq;
         let target = target.to_string();
         let (tx, rx) = mpsc::channel();
@@ -436,7 +482,9 @@ impl App {
         self.preview.key = key;
         self.preview.fetched = Some(Instant::now());
         self.preview.loading = false;
-        store_preview_capture(&msg.target, &msg.content);
+        if msg.error.is_empty() {
+            store_preview_capture(&msg.target, &msg.content);
+        }
         true
     }
 
@@ -2591,6 +2639,33 @@ mod schedule {
             app.preview.navigate_at.is_some(),
             "and it runs after the debounce, not now"
         );
+    }
+
+    /// A switch back to a target the picker already captured shows that
+    /// capture, not the placeholder. The per-target cache is what makes it work.
+    #[test]
+    fn a_return_to_a_seen_target_keeps_its_capture() {
+        let _g = lock_tests();
+        store_preview_capture("%r1", "seen body one");
+        store_preview_capture("%r2", "seen body two");
+        let mut app = app_with(&["%r1", "%r2"]);
+        app.schedule_preview(PreviewSchedule::Navigate);
+        app.cursor = 1;
+        app.schedule_preview(PreviewSchedule::Navigate);
+        assert!(app.preview.navigate_at.is_some());
+        app.cursor = 0;
+        app.schedule_preview(PreviewSchedule::Navigate);
+        assert_eq!(app.preview.content, "seen body one");
+        assert!(
+            !app.preview.loading,
+            "a seen target never shows the placeholder"
+        );
+        app.preview.pending.clear();
+        app.preview.inflight = None;
+        app.preview.navigate_at = None;
+        invalidate_preview_cache("%r1");
+        invalidate_preview_cache("%r2");
+        assert_eq!(cached_preview("%r1"), (String::new(), 0));
     }
 
     /// One capture at a time. A key burst must not start a second tmux call.

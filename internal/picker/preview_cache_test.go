@@ -2,6 +2,7 @@ package picker
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -64,7 +65,9 @@ func TestPreviewContentKeyTracksBytes(t *testing.T) {
 	}
 }
 
-func TestPreviewCacheKeepsOneTarget(t *testing.T) {
+// Every target keeps its last capture. A switch back to a target the picker
+// already saw shows that capture instead of the placeholder.
+func TestPreviewCacheKeepsEveryTarget(t *testing.T) {
 	invalidatePreviewCache("%test-cache-a")
 	invalidatePreviewCache("%test-cache-b")
 	t.Cleanup(func() {
@@ -78,11 +81,39 @@ func TestPreviewCacheKeepsOneTarget(t *testing.T) {
 	}
 
 	storePreviewCapture("%test-cache-b", "pane b")
-	if _, _, ok := cachedPreview("%test-cache-a"); ok {
-		t.Fatal("cache must keep only the current target")
+	if content, _, ok := cachedPreview("%test-cache-a"); !ok || content != "pane a" {
+		t.Fatalf("a second target evicted the first: ok=%v content=%q", ok, content)
 	}
 	if content, _, ok := cachedPreview("%test-cache-b"); !ok || content != "pane b" {
 		t.Fatalf("cache lost the current target: ok=%v content=%q", ok, content)
+	}
+	if !previewHasContent("%test-cache-a") || !previewHasContent("%test-cache-b") {
+		t.Fatal("both targets must report cached content")
+	}
+	if previewHasContent("%test-cache-none") {
+		t.Fatal("an unseen target has no cached content")
+	}
+}
+
+// The cap keeps a long session from growing the cache without bound.
+func TestPreviewCacheStaysInsideTheCap(t *testing.T) {
+	targets := make([]string, previewCacheLimit+4)
+	for i := range targets {
+		targets[i] = fmt.Sprintf("%%test-cap-%d", i)
+		invalidatePreviewCache(targets[i])
+		t.Cleanup(func() { invalidatePreviewCache(targets[i]) })
+	}
+	for i, target := range targets {
+		storePreviewCapture(target, fmt.Sprintf("pane %d", i))
+	}
+	if len(previewCache.order) > previewCacheLimit {
+		t.Fatalf("cache order holds %d entries, cap is %d", len(previewCache.order), previewCacheLimit)
+	}
+	if _, _, ok := cachedPreview(targets[0]); ok {
+		t.Fatal("the oldest entry must go out")
+	}
+	if _, _, ok := cachedPreview(targets[len(targets)-1]); !ok {
+		t.Fatal("the newest entry must stay")
 	}
 }
 

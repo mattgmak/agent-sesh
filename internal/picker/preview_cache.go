@@ -1,22 +1,32 @@
 package picker
 
-import "sync"
+import (
+	"strings"
+	"sync"
+)
+
+// previewCacheLimit caps the cache. A long picker session visits many panes,
+// so the oldest entry goes out once the cap hits.
+const previewCacheLimit = 8
 
 type previewCacheEntry struct {
 	key     uint64
 	content string
 }
 
-// previewCache holds one capture for the selected target. A busy pane keeps
+// previewCache holds the last capture of every target it saw. A busy pane keeps
 // printing while its agent status stays "working", so Status and ToolName
 // cannot key the cache. The captured bytes key it instead: same bytes keep the
 // cached render, new bytes replace it.
-var previewCache struct {
+//
+// Keeping one entry per target is what makes a switch back cheap: the pane the
+// user left keeps its last capture, so the picker shows that capture instead of
+// the "Loading preview..." placeholder while the new capture runs.
+var previewCache = struct {
 	sync.Mutex
-	target string
-	entry  previewCacheEntry
-	valid  bool
-}
+	order   []string
+	entries map[string]previewCacheEntry
+}{entries: map[string]previewCacheEntry{}}
 
 // previewContentKey hashes a capture with FNV-1a. Identical pane text gives the
 // same key, so the render stays valid only while the text is unchanged.
@@ -33,35 +43,48 @@ func previewContentKey(content string) uint64 {
 	return key
 }
 
-// cachedPreview returns the stored capture of target. One target only, so the
-// cache cannot grow across a long picker session.
+// cachedPreview returns the stored capture of target.
 func cachedPreview(target string) (content string, key uint64, ok bool) {
 	if target == "" {
 		return "", 0, false
 	}
 	previewCache.Lock()
 	defer previewCache.Unlock()
-	if !previewCache.valid || previewCache.target != target {
+	entry, ok := previewCache.entries[target]
+	if !ok {
 		return "", 0, false
 	}
-	return previewCache.entry.content, previewCache.entry.key, true
+	return entry.content, entry.key, true
 }
 
-// storePreviewCapture replaces the cache entry and returns the content key.
+// previewHasContent reports a stored capture with text in it. The preview pane
+// shows the placeholder only when this is false.
+func previewHasContent(target string) bool {
+	content, _, ok := cachedPreview(target)
+	return ok && strings.TrimSpace(content) != ""
+}
+
+// storePreviewCapture replaces the entry of target and returns the content key.
 func storePreviewCapture(target, content string) uint64 {
 	key := previewContentKey(content)
 	if target == "" {
 		return key
 	}
 	previewCache.Lock()
-	if previewCache.valid && previewCache.target == target && previewCache.entry.key == key {
+	if entry, ok := previewCache.entries[target]; ok && entry.key == key {
 		// Same bytes: the cached render still serves, nothing to store.
 		previewCache.Unlock()
 		return key
 	}
-	previewCache.target = target
-	previewCache.entry = previewCacheEntry{key: key, content: content}
-	previewCache.valid = true
+	if _, ok := previewCache.entries[target]; !ok {
+		previewCache.order = append(previewCache.order, target)
+	}
+	previewCache.entries[target] = previewCacheEntry{key: key, content: content}
+	for len(previewCache.order) > previewCacheLimit {
+		drop := previewCache.order[0]
+		previewCache.order = previewCache.order[1:]
+		delete(previewCache.entries, drop)
+	}
 	previewCache.Unlock()
 	return key
 }
@@ -71,10 +94,14 @@ func invalidatePreviewCache(target string) {
 		return
 	}
 	previewCache.Lock()
-	if previewCache.target == target {
-		previewCache.target = ""
-		previewCache.entry = previewCacheEntry{}
-		previewCache.valid = false
+	if _, ok := previewCache.entries[target]; ok {
+		delete(previewCache.entries, target)
+		for i, t := range previewCache.order {
+			if t == target {
+				previewCache.order = append(previewCache.order[:i], previewCache.order[i+1:]...)
+				break
+			}
+		}
 	}
 	previewCache.Unlock()
 }

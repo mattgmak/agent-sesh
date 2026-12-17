@@ -1074,7 +1074,10 @@ func (m model) renderFrame(footer string) string {
 			cols,
 			visible+footerLines,
 			m.previewErr,
-			m.previewTarget == "",
+			// The placeholder shows only when the selected target has no
+			// stored capture at all. A target the cache already holds keeps
+			// its last capture on screen while the new capture runs.
+			!previewHasContent(m.previewTarget),
 		)
 		body = lipgloss.JoinHorizontal(lipgloss.Top, left, preview)
 	} else {

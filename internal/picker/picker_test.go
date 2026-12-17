@@ -265,7 +265,9 @@ func TestPreviewLoadingOnlyBeforeFirstFetch(t *testing.T) {
 		t.Fatalf("expected loading before first preview, got:\n%s", out)
 	}
 
+	// A target the cache holds shows its capture while the fetch runs.
 	m.previewTarget = "%1"
+	storePreviewCapture("%1", "pane one")
 	m.previewContent = "\x1b[31mcolored\x1b[0m"
 	m.previewPending = "%2"
 
@@ -275,6 +277,13 @@ func TestPreviewLoadingOnlyBeforeFirstFetch(t *testing.T) {
 	}
 	if !strings.Contains(out, "\x1b[31m") {
 		t.Fatalf("expected colored preview content, got:\n%s", out)
+	}
+
+	// A target the cache never saw shows the placeholder again.
+	m.previewTarget = "%99"
+	out = viewContent(m)
+	if !strings.Contains(out, "Loading preview") {
+		t.Fatalf("expected loading for an unseen target, got:\n%s", out)
 	}
 }
 

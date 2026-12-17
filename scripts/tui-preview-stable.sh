@@ -8,7 +8,8 @@
 # window. After every step the script captures the frame and cuts out the
 # preview region. Each capture must be non-empty and free of the "No preview"
 # and "Loading preview..." placeholders, and the region must change with the
-# selection.
+# selection. A step also returns to a target the picker already captured and
+# asserts the region holds that capture, not the placeholder.
 #
 # Usage: sh scripts/tui-preview-stable.sh
 #   BIN=/path/agent-sesh sh scripts/tui-preview-stable.sh
@@ -23,6 +24,8 @@ SOCK=preview-stable.sock
 W=${W:-200}
 H=${H:-50}
 SETTLE=${SETTLE:-1.2}
+SETTLE_DEFAULT=$SETTLE
+SETTLE_FAST=0.1
 TIMEOUT=${TIMEOUT:-300}
 SKIP_BUILD=${SKIP_BUILD:-0}
 BIN=${BIN:-/tmp/agent-sesh/agent-sesh-preview-stable}
@@ -173,6 +176,20 @@ keys 0.6 Up Up
 capture up1
 capture up2
 same_as down-burst up1
+
+say "== return to a target already seen"
+# Step off the current target and back. The capture of the target it left must
+# stay on screen while the new capture runs, so the fast capture taken right
+# after the key must already hold that content, not the placeholder.
+tm send-keys -t drive Down
+capture away 1
+SETTLE=$SETTLE_FAST
+tm send-keys -t drive Up
+capture return-fast 1
+SETTLE=$SETTLE_DEFAULT
+capture return-seen
+same_content up2 return-fast
+same_content up2 return-seen
 
 say "== backspace to empty"
 keys "$SETTLE" BSpace BSpace BSpace BSpace BSpace BSpace
