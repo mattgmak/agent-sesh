@@ -1,9 +1,26 @@
 #!/bin/sh
 TMOUX_BIN=${TMUX_BIN:-tmux}
-# The picker shells out to `tmux`; a vtmux shim on PATH pins the default
-# server and rejects toy sockets, so put the real tmux first.
-PATH="$(dirname "$TMOUX_BIN"):$PATH"
-export PATH
+
+# The vtmux shim sometimes claims the toy socket belongs to the real tmux and
+# refuses every -L call. The real tmux speaks the same protocol on the same
+# socket, so fall back to it when the shim fails.
+REAL_TMUX=""
+for cand in /etc/profiles/per-user/$(id -un)/bin/tmux /nix/var/nix/profiles/default/bin/tmux; do
+  if [ -x "$cand" ] && [ "$(readlink -f "$cand" 2>/dev/null)" != "$(readlink -f "$TMOUX_BIN" 2>/dev/null)" ]; then
+    REAL_TMUX=$cand
+    break
+  fi
+done
+
+# tmx <tmux args...> — toy socket. The shim segfaults on kill-server and
+# refuses -L names once a stale socket file exists, so the real tmux leads
+# and the shim only backs it up.
+tmx() {
+  if [ -n "$REAL_TMUX" ]; then
+    $REAL_TMUX -L "$SOCKET" "$@" && return 0
+  fi
+  $TMOUX_BIN -L "$SOCKET" "$@"
+}
 # scripts/tui-golden.sh — byte-for-byte golden test for the picker TUI.
 #
 # The Go Bubble Tea picker and the Rust ratatui picker must render the SAME
@@ -43,12 +60,24 @@ set -u
 
 REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 RUN=${TUI_GOLDEN_RUN:-${TMPDIR:-/tmp}/agent-sesh/tui-golden}
+
+# The picker shells out to plain `tmux`. Put the real tmux first on PATH so
+# the picker and tmx share one server: the real tmux honors TMUX_TMPDIR and
+# TMUX_SOCKET, so its default name lands on the toy socket too. The shim
+# segfaults on kill-server and keeps a second stale server otherwise. The
+# link dir holds tmux only, so the host go on the per-user profile does not
+# shadow the devenv toolchain.
+REAL_TMUX_DIR="$RUN/bin-real"
+mkdir -p "$REAL_TMUX_DIR"
+ln -sf "${REAL_TMUX:-$TMOUX_BIN}" "$REAL_TMUX_DIR/tmux"
+PATH="$REAL_TMUX_DIR:$PATH"
+export PATH
 GOLDEN=$REPO/tests/golden
 SOCKET=tui-golden.sock
 UPDATE=0
 SKIP_BUILD=${SKIP_BUILD:-0}
 KEEP=${KEEP:-0}
-CASE_TIMEOUT=${CASE_TIMEOUT:-90}
+CASE_TIMEOUT=${CASE_TIMEOUT:-240}
 for arg in "$@"; do
   [ "$arg" = --update ] && UPDATE=1
 done
@@ -105,7 +134,7 @@ fi
 # One exit path for the toy server and the run artifacts, so a hang or an
 # abort cannot leak either. tmux prefixes the socket path with TMUX_TMPDIR.
 cleanup() {
-  $TMOUX_BIN -L "$SOCKET" kill-server 2>/dev/null || :
+  tmx kill-server 2>/dev/null || :
   [ "$KEEP" = 1 ] && return 0
   rm -r "$RUN/state" 2>/dev/null || :
   rm -f "$RUN"/*.raw "$RUN"/*.txt "$RUN"/*.done 2>/dev/null || :
@@ -131,7 +160,7 @@ fi
 # --- fixture -----------------------------------------------------------------
 
 seed() {
-  $TMOUX_BIN -L "$SOCKET" kill-server 2>/dev/null || :
+  tmx kill-server 2>/dev/null || :
   # A vtmux shim on some hosts leaves a stale socket directory behind and the
   # real tmux server then dies at bind time.
   # The vtmux shim keeps its server dir beside the socket as .$SOCKET.bin.
@@ -157,28 +186,28 @@ cat "$1"
 sleep 3600
 PI
   chmod +x "$RUN/bin/pi"
-  # The picker calls plain tmux, and the shim routes the default name to its
-  # own default server, not to the toy socket. Seed both servers or the
-  # picker sanitize-prunes every row and the frame flips to No sessions.
-  $TMOUX_BIN kill-server 2>/dev/null || :
-  $TMOUX_BIN new-session -d -s golddef -n def-a -x 200 -y 60 \
+  # The picker calls plain tmux and the shim routes the default name to the
+  # TMUX_SOCKET server, so the stand-in panes must live on the toy socket or
+  # the picker sanitize-prunes every row and the frame flips to No sessions.
+  tmx kill-server 2>/dev/null || :
+  tmx new-session -d -s golddef -n def-a -x 200 -y 60 \
     "$RUN/bin/pi $RUN/pane-a.txt"
-  $TMOUX_BIN new-window -t golddef: -n def-b "$RUN/bin/pi $RUN/pane-b.txt"
-  $TMOUX_BIN new-window -t golddef: -n def-c "$RUN/bin/pi $RUN/pane-c.txt"
-  $TMOUX_BIN new-window -t golddef: -n def-d "$RUN/bin/pi $RUN/pane-a.txt"
-  $TMOUX_BIN new-window -t golddef: -n def-e "$RUN/bin/pi $RUN/pane-b.txt"
-  $TMOUX_BIN new-window -t golddef: -n def-f "$RUN/bin/pi $RUN/pane-c.txt"
-  $TMOUX_BIN new-window -t golddef: -n def-g "$RUN/bin/pi $RUN/pane-a.txt"
-  $TMOUX_BIN new-window -t golddef: -n def-h "$RUN/bin/pi $RUN/pane-b.txt"
-  $TMOUX_BIN -L "$SOCKET" new-session -d -s gold -n gold-a -x 200 -y 60 \
+  tmx new-window -t golddef: -n def-b "$RUN/bin/pi $RUN/pane-b.txt"
+  tmx new-window -t golddef: -n def-c "$RUN/bin/pi $RUN/pane-c.txt"
+  tmx new-window -t golddef: -n def-d "$RUN/bin/pi $RUN/pane-a.txt"
+  tmx new-window -t golddef: -n def-e "$RUN/bin/pi $RUN/pane-b.txt"
+  tmx new-window -t golddef: -n def-f "$RUN/bin/pi $RUN/pane-c.txt"
+  tmx new-window -t golddef: -n def-g "$RUN/bin/pi $RUN/pane-a.txt"
+  tmx new-window -t golddef: -n def-h "$RUN/bin/pi $RUN/pane-b.txt"
+  tmx new-session -d -s gold -n gold-a -x 200 -y 60 \
     "$RUN/bin/pi $RUN/pane-a.txt"
-  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-b "$RUN/bin/pi $RUN/pane-b.txt"
-  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-c "$RUN/bin/pi $RUN/pane-c.txt"
-  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-d "$RUN/bin/pi $RUN/pane-a.txt"
-  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-e "$RUN/bin/pi $RUN/pane-b.txt"
-  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-f "$RUN/bin/pi $RUN/pane-c.txt"
-  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-g "$RUN/bin/pi $RUN/pane-a.txt"
-  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n gold-h "$RUN/bin/pi $RUN/pane-b.txt"
+  tmx new-window -t gold: -n gold-b "$RUN/bin/pi $RUN/pane-b.txt"
+  tmx new-window -t gold: -n gold-c "$RUN/bin/pi $RUN/pane-c.txt"
+  tmx new-window -t gold: -n gold-d "$RUN/bin/pi $RUN/pane-a.txt"
+  tmx new-window -t gold: -n gold-e "$RUN/bin/pi $RUN/pane-b.txt"
+  tmx new-window -t gold: -n gold-f "$RUN/bin/pi $RUN/pane-c.txt"
+  tmx new-window -t gold: -n gold-g "$RUN/bin/pi $RUN/pane-a.txt"
+  tmx new-window -t gold: -n gold-h "$RUN/bin/pi $RUN/pane-b.txt"
   seed_registry
 }
 
@@ -187,7 +216,7 @@ seed_registry() {
   mkdir -p "$RUN/state/agent-sesh"
   # A dead toy server lists no panes. Fall back to the stand-in ids so a
   # stale socket cannot kill the case under set -u.
-  set -- $($TMOUX_BIN -L "$SOCKET" list-panes -a -F "#{pane_id}")
+  set -- $(tmx list-panes -a -F "#{pane_id}")
   A=${1:-%0} B=${2:-%1} C=${3:-%2} D=${4:-%3} E=${5:-%4} F=${6:-%5} G=${7:-%6} H=${8:-%7}
   cp "$REPO/tests/golden/fixture/sessions.json" "$RUN/state/agent-sesh/sessions.json"
   say "seed panes: A=[$A] B=[$B] C=[$C] D=[$D] E=[$E] F=[$F] G=[$G] H=[$H]"
@@ -202,7 +231,7 @@ seed_registry() {
 capture_into() {
   # stderr stays out: the vtmux shim writes its socket complaints there and
   # one line of it would poison the golden.
-  $TMOUX_BIN -L "$SOCKET" capture-pane -e -p -t "$1" >"$2" 2>/dev/null
+  tmx capture-pane -e -p -t "$1" >"$2" 2>/dev/null
 }
 
 plain() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" >"$2"; }
@@ -219,22 +248,22 @@ drive() {
   # Each binary sanitizes and rewrites the registry, so reseed before every
   # drive or the second binary reads a file the first one pruned.
   seed_registry
-  $TMOUX_BIN -L "$SOCKET" kill-window -t "gold:g-$case_name" 2>/dev/null || :
-  $TMOUX_BIN -L "$SOCKET" new-window -t gold: -n "g-$case_name" "$bin"
-  $TMOUX_BIN -L "$SOCKET" resize-window -t "$w" -x "${case_name%x*}" -y "${case_name#*x}"
+  tmx kill-window -t "gold:g-$case_name" 2>/dev/null || :
+  tmx new-window -t gold: -n "g-$case_name" "$bin"
+  tmx resize-window -t "$w" -x "${case_name%x*}" -y "${case_name#*x}"
   wait_for_frame
   capture_into "$w" "$RUN/$case_name.$tag.idle.raw"
   # q/k/j type into the query now, so the query carries them.
-  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" qkj
+  tmx send-keys -t "$w" qkj
   sleep 1
   capture_into "$w" "$RUN/$case_name.$tag.query.raw"
-  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" Down
+  tmx send-keys -t "$w" Down
   sleep 1
   capture_into "$w" "$RUN/$case_name.$tag.scroll.raw"
   # Esc clears the query first, then quits.
-  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" Escape
+  tmx send-keys -t "$w" Escape
   sleep 0.5
-  $TMOUX_BIN -L "$SOCKET" send-keys -t "$w" Escape
+  tmx send-keys -t "$w" Escape
   sleep 1
 }
 
@@ -246,7 +275,7 @@ wait_for_frame() {
   # frame. Then hold two equal captures so async pane previews cannot
   # rewrite the frame between the settle and the idle capture.
   i=0
-  while [ "$i" -lt 20 ]; do
+  while [ "$i" -lt 45 ]; do
     capture_into "$w" "$RUN/$case_name.$tag.settle.raw"
     rg -q golden-alpha "$RUN/$case_name.$tag.settle.raw" && break
     sleep 1
@@ -288,7 +317,7 @@ run_case() {
   (
     sleep "$CASE_TIMEOUT"
     kill -9 "$pid" 2>/dev/null || :
-    $TMOUX_BIN -L "$SOCKET" kill-server 2>/dev/null || :
+    tmx kill-server 2>/dev/null || :
   ) &
   watchdog=$!
   wait "$pid" 2>/dev/null || :

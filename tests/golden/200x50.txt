@@ -1,0 +1,50 @@
+╭────────────────────────────────────────────────────────────
+│                                                           │
+│                                                           │
+│                                                           │
+│                                                           │
+│                                                           │
+│                                                           │
+│                                                           │
+│                                                           │
+│                                                           │
+│                                                           │
+│                                                           │
+│                                                           │
+│                                                           │
+│                                                           │
+│                                                           │
+│▌ 󰧑   golden-alpha 󰆍 gold 󰯌 1.1 󰚩 pi                      │
+│▌ 󰧑 deepseek-v4.1-flash-staging 󰘬 golden-alpha-branch j    │
+│▌ 󰉖 …/drpom/mono/mono.golden-alpha                         │
+│▌ 󰍪 golden alpha prompt text j                             │
+│                                                           │
+│▌ 󰒓   golden-zeta 󰆍 gold 󰯌 6.6 󰚩 pi 󰧑 sonnet              │
+│▌ 󰘬 golden/zeta 󰉖 …/drpom/mono/mono.golden-zeta            │
+│▌ 󰍪 golden zeta prompt                                     │
+│                                                           │
+│▌ 󰒪   golden-eta 󰆍 gold 󰯌 7.7 󰚩 pi 󰧑 opus 󰘬 golden/eta    │
+│▌ 󰉖 …/drpom/mono/mono.golden-eta                           │
+│▌ 󰍪 golden eta prompt                                      │
+│                                                           │
+│▌ 󰣖   golden-theta 󰆍 gold 󰯌 8.8 󰚩 pi 󰧑 sonnet             │
+│▌ 󰘬 golden/theta 󰉖 …/drpom/mono/mono.golden-theta          │
+│▌ 󰍪 golden theta prompt                                    │
+│                                                           │
+│▌ 󰒲   golden-beta 󰆍 gold 󰯌 2.2 󰚩 pi 󰧑 opus 󰘬 main j       │
+│▌ 󰉖 …/drpom/mono/mono.golden-beta                          │
+│▌ 󰍪 golden beta prompt j                                   │
+│                                                           │
+│▌ 󰘥   golden-epsilon 󰆍 gold 󰯌 5.5 󰚩 pi 󰧑 opus             │
+│▌ 󰘬 golden/epsilon 󰉖 …/drpom/mono/mono.golden-epsilon      │
+│▌ 󰍪 golden epsilon prompt                                  │
+│                                                           │
+│▌ 󰍷   golden-gamma 󰆍 gold 󰯌 3.3 󰚩 pi 󰧑 sonnet             │
+│▌ 󰘬 golden/gamma 󰉖 …/drpom/mono/mono.golden-gamma          │
+│▌ 󰍪 golden gamma prompt                                    │
+│                                                           │
+│▌    golden-delta 󰆍 gold 󰯌 4.4 󰚩 pi 󰧑 sonnet             │
+│▌ 󰘬 golden/delta 󰉖 …/drpom/mono/mono.golden-delta          │
+│▌ 󰍪 golden delta prompt                                    │
+│  >                                                         
+╰────────────────────────────────────────────────────────────
