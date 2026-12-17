@@ -30,10 +30,12 @@ use crate::port::Profile;
 const ICON_RENAME: &str = "\u{F0455}";
 const GUTTER: &str = "\u{258C}";
 // One thin bar per row: the thumb rows carry the status hue bold and the
-// track rows carry it faint, so the rail reads as a continuous per-row
-// status line instead of chunky grey blocks.
+// track rows stay grey dim, so the hue owns only the rows the thumb owns.
 const RAIL_THUMB: &str = "\u{2502}";
 const RAIL_TRACK: &str = "\u{2502}";
+/// Grey the track and the padding rows use. The row status hue must not
+/// bleed onto a rail row the thumb does not own.
+const RAIL_TRACK_HUE: u8 = 8;
 const PREVIEW_SEPARATOR: &str = "\u{2502}";
 
 /// Footer lines under the list (blank line plus the help line).
@@ -1115,8 +1117,9 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
     window
 }
 
-/// Port of Go `scrollRail`: one thin bar per row, tinted with that row's
-/// status hue. Thumb rows go bold, track rows faint.
+/// Port of Go `scrollRail`: one thin bar per row. Thumb rows carry that
+/// row's status hue bold. Track and padding rows stay grey dim, so the hue
+/// owns only the rows the thumb owns.
 fn scroll_rail(
     row_statuses: &[String],
     total: usize,
@@ -1156,7 +1159,7 @@ fn scroll_rail(
             } else {
                 "idle"
             };
-            // The rail carries the row status hue directly: working green,
+            // The thumb carries the row status hue directly: working green,
             // halted red, awaiting yellow, unknown cyan, idle grey.
             let hue = match status {
                 "working" | "tool_call" | "subagents_running" | "bg_jobs_running" => 2,
@@ -1170,12 +1173,15 @@ fn scroll_rail(
             } else {
                 i >= start && i < start + thumb
             };
-            let mut style = Style::new().fg(Color::Indexed(hue));
             if on {
-                style = style.add_modifier(Modifier::BOLD);
+                let style = Style::new()
+                    .fg(Color::Indexed(hue))
+                    .add_modifier(Modifier::BOLD);
                 (RAIL_THUMB.to_string(), style)
             } else {
-                style = style.add_modifier(Modifier::DIM);
+                let style = Style::new()
+                    .fg(Color::Indexed(RAIL_TRACK_HUE))
+                    .add_modifier(Modifier::DIM);
                 (RAIL_TRACK.to_string(), style)
             }
         })
@@ -1719,7 +1725,9 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
 mod tests {
     use super::*;
     use ratatui::backend::TestBackend;
+    use ratatui::{TerminalOptions, Viewport};
     use serde_json::json;
+    use std::sync::Arc;
 
     fn session() -> Value {
         json!({
@@ -2172,6 +2180,250 @@ mod tests {
             assert_eq!(column, 59, "{}", rows[rail]);
         }
     }
+
+    /// A `Write` sink the crossterm backend can keep: `CrosstermBackend`
+    /// needs `Write + Sync`, and `Arc<Mutex<Vec<u8>>>` does not implement
+    /// `Write` on this toolchain.
+    #[derive(Clone)]
+    struct SharedOut(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for SharedOut {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn attr_sig(bold: bool, dim: bool, italic: bool, under: bool, rev: bool, cross: bool) -> u32 {
+        (bold as u32) << 7
+            | (dim as u32) << 6
+            | (italic as u32) << 5
+            | (under as u32) << 4
+            | (rev as u32) << 3
+            | (cross as u32) << 2
+    }
+
+    fn color_sig(c: &Color) -> u32 {
+        match c {
+            Color::Reset => 0,
+            Color::Indexed(n) => *n as u32,
+            Color::Rgb(r, g, b) => (1 << 24) | ((*r as u32) << 16) | ((*g as u32) << 8) | *b as u32,
+            _ => 0,
+        }
+    }
+
+    /// Replay the SGR stream the crossterm backend wrote into a mini terminal
+    /// emulator and return the screen it lands on: per cell, the symbol plus
+    /// the attribute signature. A cell the diff skips keeps the attributes of
+    /// the last written cell, exactly as a terminal does.
+    fn replay(out: &[u8], width: u16, height: u16) -> Vec<(char, u32, u32, u32)> {
+        let mut grid = vec![(' ', 0u32, 0u32, 0u32); (width * height) as usize];
+        let mut x = 0u16;
+        let mut y = 0u16;
+        let mut bold = false;
+        let mut dim = false;
+        let mut italic = false;
+        let mut under = false;
+        let mut rev = false;
+        let mut cross = false;
+        let mut fg = 0u32;
+        let mut bg = 0u32;
+        let mut i = 0usize;
+        while i < out.len() {
+            if out[i] != 0x1b {
+                let lead = out[i];
+                let len = if lead < 0x80 {
+                    1
+                } else if lead >= 0xF0 {
+                    4
+                } else if lead >= 0xE0 {
+                    3
+                } else {
+                    2
+                };
+                let end = (i + len).min(out.len());
+                let ch = std::str::from_utf8(&out[i..end])
+                    .ok()
+                    .and_then(|s| s.chars().next())
+                    .unwrap_or(' ');
+                if x < width && y < height {
+                    grid[(y * width + x) as usize] =
+                        (ch, attr_sig(bold, dim, italic, under, rev, cross), fg, bg);
+                }
+                x = (x + 1).min(width - 1);
+                i += len;
+                continue;
+            }
+            if out.get(i + 1) == Some(&b'[') {
+                let mut j = i + 2;
+                while j < out.len() && !(out[j] >= 0x40 && out[j] <= 0x7e) {
+                    j += 1;
+                }
+                let cmd = out.get(j).copied().unwrap_or(b' ');
+                let params: Vec<u32> = String::from_utf8_lossy(&out[i + 2..j])
+                    .split(';')
+                    .map(|p| p.parse().unwrap_or(0))
+                    .collect();
+                match cmd {
+                    b'm' => {
+                        let mut k = 0;
+                        while k < params.len() {
+                            match params[k] {
+                                0 => {
+                                    bold = false;
+                                    dim = false;
+                                    italic = false;
+                                    under = false;
+                                    rev = false;
+                                    cross = false;
+                                    fg = 0;
+                                    bg = 0;
+                                }
+                                1 => bold = true,
+                                2 => dim = true,
+                                3 => italic = true,
+                                4 => under = true,
+                                7 => rev = true,
+                                9 => cross = true,
+                                22 => {
+                                    bold = false;
+                                    dim = false;
+                                }
+                                23 => italic = false,
+                                24 => under = false,
+                                27 => rev = false,
+                                29 => cross = false,
+                                38 | 48 => {
+                                    let is_bg = params[k] == 48;
+                                    match params.get(k + 1) {
+                                        Some(5) => {
+                                            let c = params.get(k + 2).copied().unwrap_or(0);
+                                            if is_bg {
+                                                bg = c;
+                                            } else {
+                                                fg = c;
+                                            }
+                                            k += 2;
+                                        }
+                                        Some(2) => {
+                                            let r = params.get(k + 2).copied().unwrap_or(0);
+                                            let g = params.get(k + 3).copied().unwrap_or(0);
+                                            let b = params.get(k + 4).copied().unwrap_or(0);
+                                            let c = (1 << 24)
+                                                | ((r & 0xff) << 16)
+                                                | ((g & 0xff) << 8)
+                                                | (b & 0xff);
+                                            if is_bg {
+                                                bg = c;
+                                            } else {
+                                                fg = c;
+                                            }
+                                            k += 4;
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                39 => fg = 0,
+                                49 => bg = 0,
+                                _ => {}
+                            }
+                            k += 1;
+                        }
+                    }
+                    b'H' | b'f' => {
+                        let row = params
+                            .first()
+                            .copied()
+                            .unwrap_or(1)
+                            .saturating_sub(1)
+                            .min((height - 1) as u32);
+                        let col = params
+                            .get(1)
+                            .copied()
+                            .unwrap_or(1)
+                            .saturating_sub(1)
+                            .min((width - 1) as u32);
+                        y = row as u16;
+                        x = col as u16;
+                    }
+                    _ => {}
+                }
+                i = j + 1;
+                continue;
+            }
+            i += 1;
+        }
+        grid
+    }
+
+    /// The bold-on-selection bug: crossterm 0.29 tracked intensity across the
+    /// whole diff stream, so a `BOLD|DIM -> BOLD` transition lost bold and
+    /// every cell the diff skipped kept the stale intensity. Replay the real
+    /// backend stream and compare the screen cell for cell against the buffer
+    /// the picker intended.
+    #[test]
+    fn deselected_row_carries_no_stale_bold_after_a_move() {
+        let mut app = app_with_sessions();
+        let sink = SharedOut(Arc::new(Mutex::new(Vec::<u8>::new())));
+        let mut terminal = Terminal::with_options(
+            CrosstermBackend::new(sink.clone()),
+            TerminalOptions {
+                viewport: Viewport::Fixed(Rect::new(0, 0, 120, 30)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        app.move_cursor(1);
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+
+        let mut mt = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        mt.draw(|f| draw(f, &mut app)).unwrap();
+        let want = mt.backend_mut().buffer();
+        let got = replay(&sink.0.lock().unwrap().clone(), 120, 30);
+
+        let mut selected = 0;
+        let mut dimmed = 0;
+        for (idx, (sym, mods, fg, bg)) in got.iter().enumerate() {
+            let cell = &want.content()[idx];
+            let want_mods = attr_sig(
+                cell.modifier.contains(Modifier::BOLD),
+                cell.modifier.contains(Modifier::DIM),
+                cell.modifier.contains(Modifier::ITALIC),
+                cell.modifier.contains(Modifier::UNDERLINED),
+                cell.modifier.contains(Modifier::REVERSED),
+                cell.modifier.contains(Modifier::CROSSED_OUT),
+            );
+            assert_eq!(
+                *sym,
+                cell.symbol().chars().next().unwrap_or(' '),
+                "cell ({}, {}) symbol",
+                idx % 120,
+                idx / 120
+            );
+            assert_eq!(
+                (*mods, *fg, *bg),
+                (want_mods, color_sig(&cell.fg), color_sig(&cell.bg)),
+                "cell ({}, {}) attributes",
+                idx % 120,
+                idx / 120
+            );
+            let x = idx % 120;
+            if x == 1 {
+                if *bg == 15 {
+                    selected += 1;
+                } else if mods & (1 << 6) != 0 {
+                    dimmed += 1;
+                }
+            }
+        }
+        assert!(selected >= 1, "a selected gutter must exist");
+        assert!(dimmed >= 1, "the deselected gutter lost its dim marker");
+    }
 }
 
 #[cfg(test)]
@@ -2408,5 +2660,27 @@ mod smoke_garble {
             .join("\n");
         assert!(body.contains("smoke frames"), "{body}");
         assert!(body.contains("smoke-pick"), "{body}");
+    }
+}
+
+#[cfg(test)]
+mod rail_tests {
+    use super::*;
+
+    /// The rail hue owns only the thumb rows: track and padding rows stay
+    /// grey dim, and the thumb keeps one bold weight.
+    #[test]
+    fn scroll_rail_hue_owns_thumb_only() {
+        let statuses = vec!["working".to_string(), "halted".to_string()];
+        let rail = scroll_rail(&statuses, 2, 4, 0, 2, Profile::TrueColor);
+        assert_eq!(rail.len(), 4);
+        for row in [&rail[0], &rail[1]] {
+            assert_eq!(row.1.fg, Some(Color::Indexed(8)), "{row:?}");
+            assert!(format!("{:?}", row.1).contains("dim()"), "{row:?}");
+        }
+        assert_eq!(rail[2].1.fg, Some(Color::Indexed(2)));
+        assert!(format!("{:?}", rail[2].1).contains("bold()"));
+        assert_eq!(rail[3].1.fg, Some(Color::Indexed(1)));
+        assert!(format!("{:?}", rail[3].1).contains("bold()"));
     }
 }
