@@ -9,6 +9,11 @@
 {
   # https://devenv.sh/basics/
 
+  # The host Go toolchain (a different minor version) shares GOCACHE with the
+  # nixpkgs Go here, and cached std objects then fail with "compile: version
+  # does not match go tool version". Give the devenv Go its own cache.
+  env.GOCACHE = "/tmp/agent-sesh-devenv-gocache";
+
   packages = [
     pkgs.git
     # tmux is the runtime target; needed for integration work (`debug panes`,
