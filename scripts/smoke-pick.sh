@@ -95,12 +95,22 @@ fi
 section fixture
 "$TMOUX_BIN" -L "$TMOUX_SOCKET" kill-server 2>/dev/null
 # A vtmux shim on some hosts leaves a stale socket directory behind and the
-# real tmux server then dies at bind time.
-rm -rf "$RUN/tmux-$(id -u)/$TMOUX_SOCKET.bin"
+# real tmux server then dies at bind time. Wipe the whole directory and give
+# it the 700 perms tmux demands, then retry: a devenv shell umask can kill
+# the server at bind time even on a clean directory.
+SOCK_DIR=$RUN/tmux-$(id -u)
+rm -rf "$SOCK_DIR"
+mkdir -p "$SOCK_DIR"
+chmod 700 "$SOCK_DIR" 2>/dev/null || true
 REGISTRY=$RUN/state/agent-sesh/sessions.json
 # The picker prunes rows whose tmux target is gone, so seed the registry with a
 # pane id the toy server really has.
-"$TMOUX_BIN" -L "$TMOUX_SOCKET" new-session -d -s smoke -x 100 -y 30 "sleep 3600"
+for attempt in 1 2 3; do
+  "$TMOUX_BIN" -L "$TMOUX_SOCKET" new-session -d -s smoke -x 100 -y 30 "sleep 3600" && break
+  rm -rf "$SOCK_DIR"
+  mkdir -p "$SOCK_DIR"
+  chmod 700 "$SOCK_DIR" 2>/dev/null || true
+done
 PANE=$($TMOUX_BIN -L "$TMOUX_SOCKET" list-panes -a -F '#{pane_id}' | head -1)
 cat >"$REGISTRY" <<EOF
 {
