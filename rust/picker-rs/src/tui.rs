@@ -315,7 +315,9 @@ impl App {
         self.preview.error.clear();
         self.preview.key = key;
         self.preview.navigate_at = None;
-        self.preview.inflight = None;
+        // The capture in flight keeps its receiver and its pending slot: its
+        // message still clears the slot in take_preview, and dropping either
+        // would freeze the guard on a stale pending target.
         self.preview.loading = false;
     }
 
@@ -368,7 +370,15 @@ impl App {
         let Some(rx) = self.preview.inflight.take() else {
             return false;
         };
-        let Ok(msg) = rx.try_recv() else {
+        let recv = rx.try_recv();
+        let Ok(msg) = recv else {
+            // A dropped sender loses the capture. The receiver is already
+            // out of the slot, so clear the pending slot too, else the
+            // guard blocks every later fetch for good.
+            if matches!(recv, Err(mpsc::TryRecvError::Disconnected)) {
+                self.preview.pending.clear();
+                return false;
+            }
             self.preview.inflight = Some(rx);
             return false;
         };
@@ -404,7 +414,7 @@ impl App {
     /// so it gets polled faster than a quiet one.
     pub fn preview_tick(&mut self) {
         if let Some(at) = self.preview.navigate_at {
-            if at.elapsed() >= PREVIEW_NAVIGATE_DEBOUNCE && self.preview.inflight.is_none() {
+            if Instant::now() >= at && self.preview.inflight.is_none() {
                 let target = self.preview.pending.clone();
                 if !target.is_empty() {
                     self.start_preview_fetch(&target);
@@ -1325,14 +1335,16 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, col
         }
         for (x, (symbol, style)) in cells.into_iter().enumerate() {
             let cell = &mut buf[(inner.x + u16::try_from(x).unwrap_or(0), y)];
-            cell.set_symbol(&symbol.to_string());
+            cell.set_symbol(&symbol);
             cell.set_style(style);
         }
     }
 }
 
-/// One preview cell: the glyph and the style a terminal gives it.
-type PreviewCell = (char, Style);
+/// One preview cell: the glyph and the style a terminal gives it. The
+/// placeholder column of a wide glyph holds an empty symbol, so the terminal
+/// paints the glyph over two cells and no space shows between the columns.
+type PreviewCell = (String, Style);
 
 /// Turn one captured line into styled cells. `capture-pane -e` embeds SGR and
 /// Go forwards it to the terminal, so the preview shows the pane's real colors
@@ -1351,15 +1363,15 @@ fn preview_cells(line: &str, width: usize) -> Vec<PreviewCell> {
         }
         let c = rest.chars().next().unwrap_or(' ');
         let wide = crate::width::rune_width(c) > 1;
-        cells.push((c, style));
+        cells.push((c.to_string(), style));
         if wide {
-            cells.push((' ', style));
+            cells.push((String::new(), style));
         }
         rest = &rest[c.len_utf8()..];
     }
     cells.truncate(width);
     while cells.len() < width {
-        cells.push((' ', Style::new()));
+        cells.push((" ".to_string(), Style::new()));
     }
     cells
 }
@@ -1521,7 +1533,12 @@ impl Widget for LineCell {
                 buf[(x, area.y)] = cell;
                 x += 1;
                 if crate::width::rune_width(c) > 1 && x < area.right() {
-                    let mut cell = ratatui::buffer::Cell::from(' ');
+                    // Second column of the wide glyph. An empty symbol keeps
+                    // the column reserved: the terminal paints the glyph over
+                    // two cells, and a space there would paint over the right
+                    // half of the glyph and read as a visible gap.
+                    let mut cell = ratatui::buffer::Cell::default();
+                    cell.set_symbol("");
                     cell.set_style(span.style);
                     buf[(x, area.y)] = cell;
                     x += 1;
@@ -2141,7 +2158,7 @@ mod sgr {
     fn preview_expands_sgr_into_cell_styles() {
         let line = "\u{1b}[1;38;5;208mbeta\u{1b}[0m tail";
         let cells = super::preview_cells(line, 40);
-        let text: String = cells.iter().map(|(c, _)| *c).collect();
+        let text: String = cells.iter().map(|(c, _)| c.clone()).collect();
         assert_eq!(text.trim_end(), "beta tail", "{text:?}");
         assert_eq!(
             cells[0].1.fg,
@@ -2326,5 +2343,44 @@ mod schedule {
     fn the_content_key_tracks_the_bytes() {
         assert_eq!(preview_content_key("abc"), preview_content_key("abc"));
         assert_ne!(preview_content_key("abc"), preview_content_key("abd"));
+    }
+}
+
+#[cfg(test)]
+mod smoke_garble {
+    use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    #[test]
+    fn sm_query_keeps_row_text() {
+        let mut app = App::new().unwrap();
+        app.sessions = vec![serde_json::json!({
+            "id": "smoke-1",
+            "pi_session_name": "smoke-pick",
+            "model": "deepseek-v4.1-flash-staging",
+            "branch": "smoke",
+            "cwd": "/tmp",
+            "status": "working",
+            "last_prompt": "smoke frames",
+            "tmux_target": "%0",
+            "tmux_session": "smoke",
+            "agent": "pi"
+        })];
+        app.reconcile();
+        app.filter = "sm".to_string();
+        app.reconcile();
+        let mut terminal = Terminal::new(TestBackend::new(200, 50)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let body: String = (0..50)
+            .map(|y| {
+                (0..200)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<String>>()
+            .join("\n");
+        assert!(body.contains("smoke frames"), "{body}");
+        assert!(body.contains("smoke-pick"), "{body}");
     }
 }

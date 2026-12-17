@@ -286,7 +286,12 @@ fn main() {
                     let cells = preview_cells(line, 40);
                     let cells: Vec<Cell> = cells
                         .into_iter()
-                        .map(|(c, style)| Cell { c, style })
+                        .map(|(c, style)| Cell {
+                            // The wide-glyph placeholder holds an empty
+                            // symbol; the bench only counts cells.
+                            c: c.chars().next().unwrap_or(' '),
+                            style,
+                        })
                         .collect();
                     for row in wrap_cells(cells, 40) {
                         sum += row.len();
