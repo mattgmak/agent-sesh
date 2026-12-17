@@ -1,6 +1,7 @@
 package picker
 
 import (
+	"image/color"
 	"os"
 	"strings"
 
@@ -40,14 +41,32 @@ var (
 	outerFrameLabelStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("145"))
 )
 
-// railRowStyle paints one scroll-rail row with that row's status hue. The
-// thumb row stays bold, the track row goes faint.
+// railRowStyle paints one scroll-rail row. The thumb row carries that row's
+// status hue bold. The track row starts from a fresh style, never from
+// statusLabelStyle: that map sets bold on every non-idle status, and the
+// inherited bold would make the faint track read as heavy as the thumb.
 func railRowStyle(status registry.Status, thumb bool) lipgloss.Style {
-	s := statusLabelStyle(status)
 	if thumb {
-		return s.Bold(true)
+		return lipgloss.NewStyle().Foreground(railHue(status)).Bold(true)
 	}
-	return s.Faint(true)
+	return lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(railTrackHue)).Faint(true)
+}
+
+// railHue maps a status to the rail thumb hue. Same table as
+// statusLabelStyles, minus the intensity.
+func railHue(status registry.Status) color.Color {
+	switch status {
+	case registry.StatusHalted:
+		return lipgloss.ANSIColor(1)
+	case registry.StatusAwaitingInput:
+		return lipgloss.Color("220")
+	case registry.StatusUnknown:
+		return lipgloss.ANSIColor(6)
+	case registry.StatusIdle:
+		return lipgloss.ANSIColor(8)
+	default:
+		return lipgloss.ANSIColor(2)
+	}
 }
 
 func initTerminalColors() {

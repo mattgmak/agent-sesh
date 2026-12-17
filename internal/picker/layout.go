@@ -159,13 +159,17 @@ type listRenderOpts struct {
 	scrollRail bool
 }
 
-// Rail glyphs: one thin bar per row. The thumb rows carry the status hue bold
-// and the track rows carry it faint, so the rail reads as a continuous
-// per-row status line instead of chunky grey blocks.
+// Rail glyphs: one thin bar per row. The thumb rows carry the status hue
+// bold and the track rows stay grey dim, so the hue owns only the rows the
+// thumb owns.
 const (
 	railTrackGlyph = "│"
 	railThumbGlyph = "│"
 )
+
+// railTrackHue is the grey the track and the padding rows use. The row
+// status hue must not bleed onto a rail row the thumb does not own.
+const railTrackHue = 8
 
 // railGeometry returns the thumb height and its first row for a list of total
 // rows shown in a window of visible rows scrolled to top.
@@ -211,7 +215,7 @@ func scrollRail(rowStatuses []registry.Status, total, visible, top, padTop int) 
 	rail := make([]string, visible)
 	for i := range rail {
 		idx := top + i - padTop
-		status := registry.StatusUnknown
+		status := registry.StatusIdle
 		if idx >= 0 && idx < len(rowStatuses) {
 			status = rowStatuses[idx]
 		}
