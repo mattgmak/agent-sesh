@@ -76,6 +76,10 @@ struct Preview {
     inflight: Option<mpsc::Receiver<PreviewMsg>>,
     /// FNV-1a key of `content`, so an unchanged capture skips the repaint.
     key: u64,
+    /// Set when `content` changed. The event loop answers with a full
+    /// terminal clear, because a ratatui diff skips the cells that match the
+    /// previous frame and kitty keeps the glyphs of the longer preview.
+    repaint: bool,
 }
 
 /// A finished capture, sent back by the worker thread.
@@ -215,6 +219,7 @@ impl Default for Preview {
             navigate_at: None,
             inflight: None,
             key: 0,
+            repaint: false,
         }
     }
 }
@@ -387,6 +392,7 @@ impl App {
             self.preview.navigate_at = Some(Instant::now() + PREVIEW_NAVIGATE_DEBOUNCE);
         }
         self.preview.loading = false;
+        self.preview.repaint = true;
     }
 
     fn start_preview_fetch(&mut self, target: &str) {
@@ -483,10 +489,17 @@ impl App {
         self.preview.key = key;
         self.preview.fetched = Some(Instant::now());
         self.preview.loading = false;
+        self.preview.repaint = true;
         if msg.error.is_empty() {
             store_preview_capture(&msg.target, &msg.content);
         }
         true
+    }
+
+    /// Take the pending full repaint. The event loop calls this after
+    /// `take_preview` and answers with `Terminal::clear()`.
+    pub fn take_preview_repaint(&mut self) -> bool {
+        std::mem::take(&mut self.preview.repaint)
     }
 
     /// Live refresh tick. Go `previewLiveTickMsg`: a busy pane keeps printing,
@@ -1435,7 +1448,13 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, col
     );
     let (body, faint) = preview_body(app, inner_w, inner.height as usize);
     let buf = frame.buffer_mut();
-    clear(buf, inner);
+    // Clear the whole pane, not only the columns the capture fills. The
+    // capture caps at inner_w while the pane runs to the frame edge, and a
+    // cell the diff skips keeps the glyph of the previous, longer capture.
+    clear(
+        buf,
+        Rect::new(inner.x, inner.y, room.max(1) as u16, area.height),
+    );
     for (index, line) in body.iter().enumerate() {
         let y = inner.y + u16::try_from(index).unwrap_or(u16::MAX);
         if y >= inner.y + inner.height {
@@ -1757,10 +1776,14 @@ fn event_loop(
         // The capture runs on a worker thread. The loop only collects it, so a
         // slow tmux call never stalls a keypress or a redraw.
         // A finished capture rewrites the preview rows only. Clearing the
-        // terminal here drops the previous buffer, so the next flush repaints
-        // every cell and the list and the rail flash. Leave the buffer alone
-        // and let the ratatui diff carry the preview change.
+        // terminal on every tick drops the previous buffer and flashes the
+        // list and the rail. Clear it once per content change instead: the
+        // ratatui diff skips the cells that match the previous frame, and a
+        // terminal keeps the glyphs of the longer preview when it does.
         app.take_preview();
+        if app.take_preview_repaint() {
+            let _ = terminal.clear();
+        }
         let tick = if app.preview.pending.is_empty() {
             PREVIEW_IDLE_TICK
         } else {
@@ -2318,6 +2341,34 @@ mod tests {
                 "row {i} outside the preview changed"
             );
         }
+    }
+
+    /// A changed capture must raise the full-repaint flag, because the
+    /// ratatui diff skips the cells that match the previous frame and a
+    /// terminal keeps the glyphs of the longer preview. An unchanged capture
+    /// must not raise it, or every tick would flash the screen.
+    #[test]
+    fn a_changed_capture_asks_for_a_full_repaint() {
+        let _lock = lock_tests();
+        let mut app = app_with_sessions();
+        assert!(!app.take_preview_repaint(), "a fresh app repaints nothing");
+        // A switch to an unseen target adopts an empty capture. The pane
+        // content changes, so the loop must wipe the screen once.
+        app.preview.pending = "%9".to_string();
+        app.preview.target = "%0".to_string();
+        app.size = (120, 30);
+        app.reconcile();
+        app.schedule_preview(PreviewSchedule::Navigate);
+        assert!(app.take_preview_repaint(), "a switch must repaint");
+        assert!(
+            !app.take_preview_repaint(),
+            "the flag must clear once the loop consumed it"
+        );
+        // An unchanged capture must not raise it again, or every tick flashes.
+        app.preview.content = "same capture".to_string();
+        app.preview.key = preview_content_key(&app.preview.content);
+        app.preview.repaint = false;
+        assert!(!app.preview.repaint);
     }
 
     fn rows_of(terminal: &Terminal<TestBackend>, width: u16, height: u16) -> Vec<String> {
