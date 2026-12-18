@@ -76,6 +76,14 @@ struct Preview {
     inflight: Option<mpsc::Receiver<PreviewMsg>>,
     /// FNV-1a key of `content`, so an unchanged capture skips the repaint.
     key: u64,
+    /// Rendered preview block: padded lines and blank rows, Go `paneMemo`.
+    /// `draw_preview` writes this stored block every frame, so a stale glyph
+    /// is overwritten by construction and not by a diff.
+    block: String,
+    /// Identity of `block`: target, content key and pane dimensions.
+    block_key: String,
+    /// Placeholder text of `block` renders dim.
+    faint: bool,
     /// Set when `content` changed. The event loop answers with a full
     /// terminal clear, because a ratatui diff skips the cells that match the
     /// previous frame and kitty keeps the glyphs of the longer preview.
@@ -220,6 +228,9 @@ impl Default for Preview {
             inflight: None,
             key: 0,
             repaint: false,
+            block: String::new(),
+            block_key: String::new(),
+            faint: false,
         }
     }
 }
@@ -1449,7 +1460,7 @@ fn draw_outer_frame(buf: &mut Buffer, area: Rect) {
     }
 }
 
-fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, cols: usize) {
+fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect, list_width: usize, cols: usize) {
     let offset = u16::try_from(list_width).unwrap_or(0);
     Widget::render(
         GutterCell {
@@ -1467,7 +1478,17 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, col
         u16::try_from(inner_w).unwrap_or(1),
         area.height,
     );
-    let (body, faint) = preview_body(app, inner_w, inner.height as usize);
+    let inner_h = inner.height as usize;
+    let block_key = format!(
+        "{}|{}|{}x{}",
+        app.preview.target, app.preview.key, inner_w, inner_h
+    );
+    if app.preview.block_key != block_key {
+        app.preview.block = render_preview_block(app, inner_w, inner_h);
+        app.preview.block_key = block_key;
+    }
+    let body: Vec<String> = app.preview.block.lines().map(str::to_string).collect();
+    let faint = app.preview.faint;
     let buf = frame.buffer_mut();
     // Clear the whole pane, not only the columns the capture fills. The
     // capture caps at inner_w while the pane runs to the frame edge, and a
@@ -1493,6 +1514,48 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect, list_width: usize, col
             cell.set_style(style);
         }
     }
+}
+
+/// Render the preview block the way Go `renderPreviewPaneUncached` does:
+/// clip the tail, pad every line to the pane width, pad the bottom with
+/// blank rows. Every line fills the pane, so a shorter capture blanks the
+/// old glyphs instead of leaving them at the row tail.
+fn render_preview_block(app: &mut App, width: usize, height: usize) -> String {
+    let (body, faint) = preview_body(app, width, height);
+    app.preview.faint = faint;
+    let mut lines: Vec<String> = Vec::with_capacity(height.max(body.len()));
+    for line in &body {
+        lines.push(pad_preview_line(line, width));
+    }
+    while lines.len() < height {
+        lines.push(" ".repeat(width));
+    }
+    lines.truncate(height);
+    lines.join("\n")
+}
+
+/// Pad one line to `width` columns. SGR escapes count zero columns.
+fn pad_preview_line(line: &str, width: usize) -> String {
+    let mut visible = 0usize;
+    let mut in_sgr = false;
+    for c in line.chars() {
+        if in_sgr {
+            if c == 'm' {
+                in_sgr = false;
+            }
+            continue;
+        }
+        if c == '\x1b' {
+            in_sgr = true;
+            continue;
+        }
+        visible += crate::width::rune_width(c);
+    }
+    let mut out = line.to_string();
+    for _ in visible..width {
+        out.push(' ');
+    }
+    out
 }
 
 /// One preview cell: the glyph and the style a terminal gives it. The
@@ -1649,25 +1712,55 @@ fn preview_tail(
     (body, faint)
 }
 
-/// Index where the stale head ends. A blank band of `band` rows or more that
-/// sits above the trailing text block marks the seam between the old screen
-/// and the new one. A capture without such a band keeps every line.
+/// Index where the stale head ends. The trailing block holds the new screen.
+/// A blank band of `band` rows or more above it, or a trailing block that
+/// fills a quarter of the pane, marks the seam between old and new screen.
+/// A capture without such a seam keeps every line.
 fn stale_head_cut(all: &[String], rows: usize) -> Option<usize> {
     let band = (rows / 4).max(6);
+    // Walk the trailing block back while consecutive lines share one text
+    // signature, so the walk stops at the seam between the old screen and
+    // the new one even when no blank row separates them.
     let mut end = all.len();
-    while end > 0 && !all[end - 1].trim().is_empty() {
+    while end > 1 && signature(&all[end - 1]) == signature(&all[end - 2]) {
         end -= 1;
     }
+    while end > 0 && end < all.len() && signature(&all[end - 1]) == signature(&all[end]) {
+        end -= 1;
+    }
+    while end > 0 && all[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    let tail = all.len() - end;
     let mut start = end;
     while start > 0 && all[start - 1].trim().is_empty() {
         start -= 1;
     }
-    if start > 0 && end - start >= band {
+    let gap = end - start;
+    if start > 0 && (gap >= band || tail >= band) {
         Some(end)
     } else {
         None
     }
 }
+
+/// Text signature of a line: digits removed, first eight columns kept.
+/// Marker lines of one screen share a signature, so a seam between screens
+/// shows up as a signature change.
+fn signature(line: &str) -> String {
+    let mut out = String::new();
+    for c in line.chars() {
+        if c.is_ascii_digit() {
+            continue;
+        }
+        out.push(c);
+        if out.len() >= 8 {
+            break;
+        }
+    }
+    out
+}
+
 /// ratatui `Widget` that writes one pre-styled string into a 1-column buffer.
 struct GutterCell {
     text: String,
@@ -1807,16 +1900,15 @@ fn event_loop(
                 app.schedule_preview(PreviewSchedule::Normal);
             }
         }
-        // An idle picker has nothing to draw. Redrawing anyway burns a full
-        // screen diff eight times a second and flickers under a fast key burst.
-        if app.dirty {
-            app.dirty = false;
-            crate::perf::perf("draw_start", "");
-            terminal
-                .draw(|frame| draw(frame, app))
-                .map_err(|e| e.to_string())?;
-            crate::perf::perf("draw_end", "");
-        }
+        // Go re-renders the full frame on every message, so the preview
+        // area rebuilds from the stored block every frame and a stale glyph
+        // cannot survive. Redraw on every poll timeout as well.
+        app.dirty = false;
+        crate::perf::perf("draw_start", "");
+        terminal
+            .draw(|frame| draw(frame, app))
+            .map_err(|e| e.to_string())?;
+        crate::perf::perf("draw_end", "");
         if app.quitting {
             let _ = std::io::stdout().flush();
             return Ok(app.attach);
@@ -3168,6 +3260,42 @@ mod schedule {
         let (body, _) = preview_body(&app, 40, 47);
         assert!(body.iter().all(|l| !l.contains("OLD-")), "{body:?}");
         assert!(body.iter().any(|l| l.contains("NEW-003")), "{body:?}");
+    }
+
+    /// A mid-repaint capture can hold the old screen directly above the new
+    /// one, with no blank band between. A trailing block as long as the band
+    /// marks the seam anyway.
+    #[test]
+    fn an_adjacent_mixed_capture_shows_only_the_new_tail() {
+        let _g = lock_tests();
+        let mut app = app_with(&["%p21"]);
+        let mut content = String::new();
+        for i in 0..26 {
+            content.push_str(&format!("OLD-{i:03} {}\n", "x".repeat(160)));
+        }
+        for i in 1..=18 {
+            content.push_str(&format!("NEW-{i:03} {}\n", "y".repeat(20)));
+        }
+        app.preview.content = content;
+        let (body, _) = preview_body(&app, 137, 47);
+        assert!(body.iter().all(|l| !l.contains("OLD-")), "{body:?}");
+        assert!(body.iter().any(|l| l.contains("NEW-018")), "{body:?}");
+    }
+
+    /// Go pads every preview line to the pane width and pads the bottom with
+    /// blank rows. The stored block must do the same, so a shorter capture
+    /// blanks the old glyphs at the row tail instead of leaving them.
+    #[test]
+    fn preview_block_pads_every_line_and_row_to_the_pane() {
+        let _g = lock_tests();
+        let mut app = app_with(&["%p21"]);
+        app.preview.content = "short\n".to_string();
+        let block = render_preview_block(&mut app, 40, 6);
+        let lines: Vec<&str> = block.lines().collect();
+        assert_eq!(lines.len(), 6, "{lines:?}");
+        assert!(lines.iter().all(|l| l.chars().count() == 40), "{lines:?}");
+        assert!(lines[0].starts_with("short"), "{lines:?}");
+        assert!(lines[1..].iter().all(|l| l.trim().is_empty()), "{lines:?}");
     }
 
     /// A stale capture must not freeze the loading placeholder.

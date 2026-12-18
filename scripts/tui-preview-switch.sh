@@ -3,11 +3,12 @@
 #
 # Two toy tmux sessions hold panes that differ hard in shape: one fills the
 # pane with 60 marker lines, the other holds a mixed capture: 26 stale head
-# lines, a 17-row blank band, then 3 new tail lines. A busy pane repaints,
-# and capture-pane lands mid repaint, so the capture holds both screens.
-# The picker runs in an outer tmux pane on a private socket. The harness
-# captures the picker frame at each cursor position, cuts out the preview
-# region, and asserts that no line of the old capture survives the switch.
+# lines 160 columns wide, then 18 new tail lines 20 columns wide, with no
+# blank band between. A busy pane repaints, and capture-pane lands mid
+# repaint, so the capture holds both screens. The picker runs in an outer
+# tmux pane on a private socket. The harness captures the picker frame at
+# each cursor position, cuts out the preview region, and asserts that no line
+# of the old capture survives the switch, at the row tail or below the tail.
 #
 # Usage: sh scripts/tui-preview-switch.sh
 #   BIN=/path/agent-sesh sh scripts/tui-preview-switch.sh
@@ -78,17 +79,18 @@ done
 : > "$RUN/short.txt"
 i=1
 while [ $i -le 26 ]; do
-  printf 'HEAD-%03d stale startup help line\n' "$i" >> "$RUN/short.txt"
-  i=$((i + 1))
-done
-i=1
-while [ $i -le 17 ]; do
+  printf 'HEAD-%03d ' "$i" >> "$RUN/short.txt"
+  j=1
+  while [ $j -le 160 ]; do printf x >> "$RUN/short.txt"; j=$((j + 1)); done
   printf '\n' >> "$RUN/short.txt"
   i=$((i + 1))
 done
 i=1
-while [ $i -le 3 ]; do
-  printf 'TAIL-%03d new status line\n' "$i" >> "$RUN/short.txt"
+while [ $i -le 18 ]; do
+  printf 'TAIL-%03d ' "$i" >> "$RUN/short.txt"
+  j=1
+  while [ $j -le 20 ]; do printf y >> "$RUN/short.txt"; j=$((j + 1)); done
+  printf '\n' >> "$RUN/short.txt"
   i=$((i + 1))
 done
 
@@ -182,6 +184,20 @@ check first LONG- HEAD- TAIL-
 "$TMUX_REAL" -f /dev/null -L "$SOCK" send-keys -t psw-run Down
 sleep "$SETTLE"
 check second TAIL- LONG- HEAD-
+# The old head lines are 160 columns wide and the new tail 20. A row that
+# keeps the old glyphs shows the wide run at the row tail, and rows below the
+# new tail hold the old screen.
+f=$RUN/frame-second.txt
+if rg -q "x{20}" "$f"; then
+  fail "second still holds wide old glyphs at the row tail"
+else
+  pass "second holds no wide old glyphs"
+fi
+if awk 'NR>19 && /[xy]/ { found = 1 } END { exit !found }' "$f"; then
+  fail "second holds old glyphs below the new tail"
+else
+  pass "second holds nothing below the new tail"
+fi
 
 # Switch back once more: the long capture must return and the mixed one go.
 "$TMUX_REAL" -f /dev/null -L "$SOCK" send-keys -t psw-run Up

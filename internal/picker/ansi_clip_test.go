@@ -129,6 +129,27 @@ func TestClipLinesDropsStaleHeadAboveBlankBand(t *testing.T) {
 	}
 }
 
+// TestClipLinesDropsAdjacentStaleHead covers a mid-repaint capture with no
+// blank band: the old screen sits directly above the new one. A trailing
+// block as long as the band marks the seam anyway.
+func TestClipLinesDropsAdjacentStaleHead(t *testing.T) {
+	var sb strings.Builder
+	for i := 0; i < 26; i++ {
+		fmt.Fprintf(&sb, "OLD-%03d %s\n", i, strings.Repeat("x", 160))
+	}
+	for i := 1; i <= 18; i++ {
+		fmt.Fprintf(&sb, "NEW-%03d %s\n", i, strings.Repeat("y", 20))
+	}
+	resetRenderMemos()
+	got := clipLines(sb.String(), 137, 47)
+	if strings.Contains(got, "OLD-") {
+		t.Fatalf("stale head survived:\n%s", got)
+	}
+	if !strings.Contains(got, "NEW-018") {
+		t.Fatalf("new tail missing:\n%s", got)
+	}
+}
+
 func TestClipLinesZeroDims(t *testing.T) {
 	resetRenderMemos()
 	for _, tc := range []struct {

@@ -159,7 +159,7 @@ func clipLinesUncached(text string, width, rows int) string {
 	if band < 6 {
 		band = 6
 	}
-	if cut, ok := staleHeadCut(lines, band); ok {
+	if cut, ok := staleHeadCut(lines, band, rows); ok {
 		lines = lines[cut:]
 	}
 	for len(lines) > 1 && strings.TrimSpace(lines[0]) == "" {
@@ -178,20 +178,49 @@ func clipLinesUncached(text string, width, rows int) string {
 	return strings.Join(lines, "\n")
 }
 
-// staleHeadCut returns the index where the stale head ends. A blank band of
-// band rows or more above the trailing text block marks the seam between the
-// old screen and the new one. A capture without such a band keeps every line.
-func staleHeadCut(lines []string, band int) (int, bool) {
+// staleHeadCut returns the index where the stale head ends. The trailing
+// block holds the new screen. A blank band of band rows or more above it, or
+// a trailing block as long as the band, marks the seam between old and new
+// screen. A capture without such a seam keeps every line.
+func staleHeadCut(lines []string, band, rows int) (int, bool) {
+	// Walk the trailing block back while consecutive lines share one text
+	// signature, so the walk stops at the seam between the old screen and
+	// the new one even when no blank row separates them.
 	end := len(lines)
-	for end > 0 && strings.TrimSpace(lines[end-1]) != "" {
+	for end > 1 && signature(lines[end-1]) == signature(lines[end-2]) {
 		end--
 	}
+	for end > 0 && end < len(lines) && signature(lines[end-1]) == signature(lines[end]) {
+		end--
+	}
+	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+	tail := len(lines) - end
 	start := end
 	for start > 0 && strings.TrimSpace(lines[start-1]) == "" {
 		start--
 	}
-	if start > 0 && end-start >= band {
+	gap := end - start
+	if start > 0 && (gap >= band || tail >= band) {
 		return end, true
 	}
 	return 0, false
+}
+
+// signature returns the text signature of a line: digits removed, first
+// eight columns kept. Marker lines of one screen share a signature, so a
+// seam between screens shows up as a signature change.
+func signature(line string) string {
+	var out []rune
+	for _, c := range line {
+		if c >= '0' && c <= '9' {
+			continue
+		}
+		out = append(out, c)
+		if len(out) >= 8 {
+			break
+		}
+	}
+	return string(out)
 }
