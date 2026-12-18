@@ -16,8 +16,13 @@ import (
 func TestScrollRailHueOwnsThumbOnly(t *testing.T) {
 	compat.Profile = colorprofile.ANSI256
 	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
-	statuses := []registry.Status{registry.StatusWorking, registry.StatusHalted}
-	rail := scrollRail(statuses, 2, 4, 0, 2)
+	statuses := []registry.Status{
+		registry.StatusIdle, registry.StatusIdle,
+		registry.StatusWorking, registry.StatusHalted,
+	}
+	// The cursor selects the two rows at offset 2, so the thumb owns those
+	// two rows and the rows above stay track.
+	rail := scrollRail(statuses, 4, 4, 0, 0, 2, 2)
 	if len(rail) != 4 {
 		t.Fatalf("rail rows = %d, want 4", len(rail))
 	}
@@ -34,6 +39,27 @@ func TestScrollRailHueOwnsThumbOnly(t *testing.T) {
 	}
 }
 
+// The thumb marks one entry, so its span stays small when the list grows and
+// when the window grows. A span sized by the visible fraction covers the
+// whole rail as soon as the list fits, and then the status hue owns every
+// rail row.
+func TestRailThumbStaysEntrySized(t *testing.T) {
+	for _, tc := range []struct {
+		total, visible, top int
+	}{
+		{300, 30, 0},
+		{300, 30, 120},
+		{44, 45, 0},
+		{8, 200, 0},
+	} {
+		thumb, start := railGeometry(tc.total, tc.visible, tc.top, 40, 3)
+		if thumb != 3 || start < 0 || start > tc.visible-3 {
+			t.Errorf("railGeometry(%d, %d, %d, 40, 3) = %d, %d, want thumb 3 in 0..%d",
+				tc.total, tc.visible, tc.top, thumb, start, tc.visible-3)
+		}
+	}
+}
+
 // Both glyphs are the same solid block, so a track row and a thumb row differ
 // only in weight and hue. A rail that swapped the glyphs would still read as
 // one bar, so pin them. The block also fills the whole cell: a rail that fell
@@ -42,7 +68,7 @@ func TestScrollRailGlyphs(t *testing.T) {
 	compat.Profile = colorprofile.ANSI256
 	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
 	statuses := []registry.Status{registry.StatusWorking, registry.StatusIdle}
-	rail := scrollRail(statuses, 6, 4, 0, 0)
+	rail := scrollRail(statuses, 6, 4, 0, 0, 0, 1)
 	if len(rail) != 4 {
 		t.Fatalf("rail rows = %d, want 4", len(rail))
 	}
@@ -61,13 +87,18 @@ func TestScrollRailThumbGlyph(t *testing.T) {
 	compat.Profile = colorprofile.ANSI256
 	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
 	statuses := []registry.Status{registry.StatusWorking, registry.StatusIdle}
-	rail := scrollRail(statuses, 6, 4, 0, 0)
-	thumb, _ := railGeometry(6, 4, 0)
-	if thumb < 1 || thumb > 4 {
-		t.Fatalf("thumb = %d, want 1..4", thumb)
+	rail := scrollRail(statuses, 6, 4, 0, 0, 1, 2)
+	thumb, _ := railGeometry(6, 4, 0, 1, 2)
+	if thumb != 2 {
+		t.Fatalf("thumb = %d, want 2", thumb)
+	}
+	for i := thumb; i < 4; i++ {
+		if got := stripRailStyle(rail[i]); got != railTrackGlyph {
+			t.Errorf("track row %d glyph = %q, want %q", i, got, railTrackGlyph)
+		}
 	}
 	for i := 0; i < thumb; i++ {
-		if got := stripRailStyle(rail[i]); got != railThumbGlyph {
+		if got := stripRailStyle(rail[i+1]); got != railThumbGlyph {
 			t.Errorf("thumb row %d glyph = %q, want %q", i, got, railThumbGlyph)
 		}
 	}
@@ -79,7 +110,7 @@ func TestScrollRailPadRowsStayTrack(t *testing.T) {
 	compat.Profile = colorprofile.ANSI256
 	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
 	statuses := []registry.Status{registry.StatusWorking, registry.StatusWorking}
-	rail := scrollRail(statuses, 2, 5, 0, 3)
+	rail := scrollRail(statuses, 2, 5, 0, 3, 3, 1)
 	if len(rail) != 5 {
 		t.Fatalf("rail rows = %d, want 5", len(rail))
 	}
@@ -94,29 +125,34 @@ func TestScrollRailPadRowsStayTrack(t *testing.T) {
 	if !strings.Contains(rail[3], "1;38;5;2") {
 		t.Errorf("thumb row 3 = %q, want bold working hue", rail[3])
 	}
-	if !strings.Contains(rail[4], "1;38;5;2") {
-		t.Errorf("thumb row 4 = %q, want bold working hue", rail[4])
+	if !strings.Contains(rail[4], "2;38;5;8") {
+		t.Errorf("row 4 = %q, want grey dim track", rail[4])
 	}
 }
 
-// The thumb span tracks the list length: a long list gets a short thumb and
-// a short list fills the rail.
+// The thumb marks the entry the cursor selects: its height is that entry's
+// row height and its rail row follows the cursor row. A cursor that owns no
+// row falls back to the visible fraction.
 func TestRailGeometryThumbSpan(t *testing.T) {
-	thumb, start := railGeometry(100, 20, 0)
-	if thumb != 4 || start != 0 {
-		t.Errorf("railGeometry(100, 20, 0) = %d, %d, want 4, 0", thumb, start)
+	thumb, start := railGeometry(100, 20, 0, 0, 2)
+	if thumb != 2 || start != 0 {
+		t.Errorf("railGeometry(100, 20, 0, 0, 2) = %d, %d, want 2, 0", thumb, start)
 	}
-	thumb, start = railGeometry(100, 20, 80)
-	if thumb != 4 || start != 16 {
-		t.Errorf("railGeometry(100, 20, 80) = %d, %d, want 4, 16", thumb, start)
+	thumb, start = railGeometry(100, 20, 30, 40, 2)
+	if thumb != 2 || start != 10 {
+		t.Errorf("railGeometry(100, 20, 30, 40, 2) = %d, %d, want 2, 10", thumb, start)
 	}
-	thumb, start = railGeometry(4, 20, 0)
-	if thumb != 20 || start != 0 {
-		t.Errorf("railGeometry(4, 20, 0) = %d, %d, want 20, 0", thumb, start)
+	thumb, start = railGeometry(100, 20, 0, 99, 2)
+	if thumb != 2 || start != 18 {
+		t.Errorf("railGeometry(100, 20, 0, 99, 2) = %d, %d, want 2, 18", thumb, start)
 	}
-	thumb, start = railGeometry(50, 1, 0)
-	if thumb != 1 || start != 0 {
-		t.Errorf("railGeometry(50, 1, 0) = %d, %d, want 1, 0", thumb, start)
+	thumb, _ = railGeometry(100, 20, 0, 0, 0)
+	if thumb != 4 {
+		t.Errorf("fallback thumb = %d, want 4", thumb)
+	}
+	thumb, _ = railGeometry(100, 1, 0, 0, 0)
+	if thumb != 1 {
+		t.Errorf("one-row thumb = %d, want 1", thumb)
 	}
 }
 

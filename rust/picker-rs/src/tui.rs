@@ -1166,10 +1166,9 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
             row_statuses.push("idle".to_string());
         }
     }
-    // Go flips rowStatuses after the bottom-up loop so the rail reads the
-    // statuses in forward row order. Port the flip, or the rail hue lands on
-    // the mirrored row.
-    row_statuses.reverse();
+    // row_statuses stays in all_rows order. The loop above runs bottom-up,
+    // but it appends to both slices in the same order, so a flip here would
+    // put the status of the mirrored row on the rail row.
     row_starts.clear();
     for (start, len) in &entry_rows {
         row_starts.push(*start);
@@ -1213,12 +1212,16 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
     // The rail row for a window slot carries the status of that slot's row.
     // Padding rows own no row, so they stay on the idle hue.
     let pad_top = visible.saturating_sub(end.saturating_sub(start));
+    let cursor_row = entry_rows.get(app.cursor).map(|r| r.0).unwrap_or(0);
+    let cursor_rows = entry_rows.get(app.cursor).map(|r| r.1).unwrap_or(0);
     let rail = scroll_rail(
         &row_statuses,
         all_rows.len(),
         visible,
         start,
         pad_top,
+        cursor_row,
+        cursor_rows,
         app.profile,
     );
     for (index, line) in window.iter_mut().enumerate() {
@@ -1233,31 +1236,39 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
     window
 }
 
-/// Port of Go `railGeometry`: the thumb length and the track offset the
-/// scroll rail reads from.
-fn rail_geometry(total: usize, visible: usize, top: usize) -> (usize, usize) {
+/// Port of Go `railGeometry`: the thumb height and the first rail row it
+/// owns.
+///
+/// The thumb marks the entry the cursor selects. Its height is that entry's
+/// row height and its rail row is the cursor row shifted by the window top.
+/// A thumb sized by the visible fraction swallows the whole rail as soon as
+/// the list fits the window, and then the status hue owns every rail row
+/// instead of one segment. `total` sizes the fallback thumb when the cursor
+/// owns no row.
+fn rail_geometry(
+    total: usize,
+    visible: usize,
+    top: usize,
+    cursor_row: usize,
+    cursor_rows: usize,
+) -> (usize, usize) {
     if visible < 1 {
         return (0, 0);
     }
-    if total <= visible {
-        return (visible, 0);
-    }
-    if visible <= 1 {
-        return (1, 0);
-    }
-    let t = ((visible * visible) / total.max(1)).clamp(1, visible);
-    let track = visible - t;
-    if track > 0 {
-        let s = (top * track / total.saturating_sub(visible).max(1)).min(track);
-        (t, s)
+    let total = total.max(1);
+    let cursor_rows = if cursor_rows < 1 {
+        (visible * visible / total).max(1)
     } else {
-        (t, 0)
-    }
+        cursor_rows
+    };
+    let thumb = cursor_rows.clamp(1, visible);
+    let start = cursor_row.saturating_sub(top).min(visible - thumb);
+    (thumb, start)
 }
 
-/// Port of Go `scrollRail`: one thin bar per row. Thumb rows carry that
-/// row's status hue bold. Track and padding rows stay grey dim, so the hue
-/// owns only the rows the thumb owns.
+/// Port of Go `scrollRail`: one block per row. The thumb rows carry the
+/// status hue bold. Track and padding rows stay grey dim, so the hue owns
+/// only the rows the thumb owns.
 ///
 /// Every row style sets an intensity bit, bold or dim. The crossterm backend
 /// diffs modifiers between cells and emits `NormalIntensity` on a change, so
@@ -1269,28 +1280,22 @@ fn scroll_rail(
     visible: usize,
     top: usize,
     pad_top: usize,
+    cursor_row: usize,
+    cursor_rows: usize,
     profile: Profile,
 ) -> Vec<(String, Style)> {
     if visible < 1 {
         return Vec::new();
     }
     let _ = profile;
-    let (mut thumb, mut start) = rail_geometry(total, visible, top);
-    if total <= visible {
-        // The whole list fits: the thumb covers the real rows only, so the
-        // padding rows above the list stay a plain gray track.
-        thumb = visible.saturating_sub(pad_top);
-        start = pad_top;
-    }
+    let (thumb, start) = rail_geometry(total, visible, top, cursor_row, cursor_rows);
     (0..visible)
         .map(|i| {
-            let row = top + i;
-            let real = row >= pad_top && row < pad_top + total;
-            let status = if real {
-                row_statuses
-                    .get(row - pad_top)
-                    .map(String::as_str)
-                    .unwrap_or("idle")
+            // A padding row owns no list row, so it keeps the idle hue and
+            // the status hue never reaches it.
+            let status = if i >= pad_top {
+                let row = top + i - pad_top;
+                row_statuses.get(row).map(String::as_str).unwrap_or("idle")
             } else {
                 "idle"
             };
@@ -1303,11 +1308,7 @@ fn scroll_rail(
                 "unknown" => 6,
                 _ => 8,
             };
-            let on = if total <= visible {
-                real && row - pad_top < thumb
-            } else {
-                i >= start && i < start + thumb
-            };
+            let on = i >= start && i < start + thumb;
             if on {
                 let style = Style::new()
                     .fg(Color::Indexed(hue))
@@ -3241,8 +3242,14 @@ mod rail_tests {
     /// grey dim, and the thumb keeps one bold weight.
     #[test]
     fn scroll_rail_hue_owns_thumb_only() {
-        let statuses = vec!["working".to_string(), "halted".to_string()];
-        let rail = scroll_rail(&statuses, 2, 4, 0, 2, Profile::TrueColor);
+        let statuses = vec![
+            "idle".to_string(),
+            "idle".to_string(),
+            "working".to_string(),
+            "halted".to_string(),
+        ];
+        // The cursor selects the two rows at offset 2.
+        let rail = scroll_rail(&statuses, 4, 4, 0, 0, 2, 2, Profile::TrueColor);
         assert_eq!(rail.len(), 4);
         for row in [&rail[0], &rail[1]] {
             assert_eq!(row.1.fg, Some(Color::Indexed(8)), "{row:?}");
@@ -3254,18 +3261,33 @@ mod rail_tests {
         assert!(format!("{:?}", rail[3].1).contains("bold()"));
     }
 
+    /// The thumb marks one entry, so its span stays small when the list grows
+    /// and when the window grows.
+    #[test]
+    fn rail_thumb_stays_entry_sized() {
+        for (total, visible, top) in [(300, 30, 0), (300, 30, 120), (44, 45, 0), (8, 200, 0)] {
+            let (thumb, start) = rail_geometry(total, visible, top, 40, 3);
+            assert_eq!(thumb, 3, "{total}x{visible}x{top}");
+            assert!(
+                start <= visible - 3,
+                "{total}x{visible}x{top} start {start}"
+            );
+        }
+    }
+
     /// Track and thumb share one glyph, so a rail that swapped them would
     /// still read as a bar. Pin both.
     #[test]
     fn scroll_rail_glyphs_match_go() {
         let statuses = vec!["working".to_string(), "idle".to_string()];
-        let rail = scroll_rail(&statuses, 6, 4, 0, 0, Profile::TrueColor);
+        let rail = scroll_rail(&statuses, 6, 4, 0, 0, 1, 2, Profile::TrueColor);
         assert_eq!(rail.len(), 4);
         for (i, row) in rail.iter().enumerate() {
             assert_eq!(row.0, RAIL_TRACK, "rail row {i} glyph");
         }
-        let (thumb, _) = rail_geometry(6, 4, 0);
-        for i in 0..thumb {
+        let (thumb, _) = rail_geometry(6, 4, 0, 1, 2);
+        assert_eq!(thumb, 2);
+        for i in 1..=thumb {
             assert_eq!(rail[i].0, RAIL_THUMB, "thumb row {i} glyph");
         }
     }
@@ -3275,7 +3297,7 @@ mod rail_tests {
     #[test]
     fn scroll_rail_pad_rows_stay_track() {
         let statuses = vec!["working".to_string(), "working".to_string()];
-        let rail = scroll_rail(&statuses, 2, 5, 0, 3, Profile::TrueColor);
+        let rail = scroll_rail(&statuses, 2, 5, 0, 3, 3, 1, Profile::TrueColor);
         assert_eq!(rail.len(), 5);
         for i in 0..3 {
             assert_eq!(
@@ -3286,7 +3308,7 @@ mod rail_tests {
             assert!(format!("{:?}", rail[i].1).contains("dim()"), "pad {i}");
         }
         assert_eq!(rail[3].1.fg, Some(Color::Indexed(2)));
-        assert_eq!(rail[4].1.fg, Some(Color::Indexed(2)));
+        assert_eq!(rail[4].1.fg, Some(Color::Indexed(RAIL_TRACK_HUE)));
     }
 
     /// The rail cell must close any style the truncation left open, or the
@@ -3299,13 +3321,15 @@ mod rail_tests {
         assert_eq!(crate::port::truncate_ansi("plain", 999), "plain");
     }
 
-    /// The thumb span tracks the list length, and the start walks the track
-    /// with the cursor. Go `railGeometry` pins these numbers.
+    /// The thumb marks the entry the cursor selects: its height is that
+    /// entry's row height and its rail row follows the cursor row. Go
+    /// `railGeometry` pins these numbers.
     #[test]
     fn rail_geometry_thumb_span() {
-        assert_eq!(rail_geometry(100, 20, 0), (4, 0));
-        assert_eq!(rail_geometry(100, 20, 80), (4, 16));
-        assert_eq!(rail_geometry(4, 20, 0), (20, 0));
-        assert_eq!(rail_geometry(50, 1, 0), (1, 0));
+        assert_eq!(rail_geometry(100, 20, 0, 0, 2), (2, 0));
+        assert_eq!(rail_geometry(100, 20, 30, 40, 2), (2, 10));
+        assert_eq!(rail_geometry(100, 20, 0, 99, 2), (2, 18));
+        assert_eq!(rail_geometry(100, 20, 0, 0, 0).0, 4);
+        assert_eq!(rail_geometry(100, 1, 0, 0, 0).0, 1);
     }
 }

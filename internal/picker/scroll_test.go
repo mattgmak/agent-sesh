@@ -11,25 +11,29 @@ import (
 
 func TestRailGeometry(t *testing.T) {
 	tests := []struct {
-		name    string
-		total   int
-		visible int
-		top     int
-		thumb   int
-		start   int
+		name       string
+		total      int
+		visible    int
+		top        int
+		cursorRow  int
+		cursorRows int
+		thumb      int
+		start      int
 	}{
 		{name: "no window", total: 10, visible: 0, top: 0, thumb: 0, start: 0},
-		{name: "everything fits", total: 4, visible: 10, top: 0, thumb: 10, start: 0},
-		{name: "long list at top", total: 100, visible: 10, top: 0, thumb: 1, start: 0},
-		{name: "long list middle", total: 100, visible: 10, top: 45, thumb: 1, start: 4},
-		{name: "long list bottom", total: 100, visible: 10, top: 90, thumb: 1, start: 9},
-		{name: "half scrolled", total: 20, visible: 10, top: 5, thumb: 5, start: 2},
-		{name: "one row window", total: 30, visible: 1, top: 5, thumb: 1, start: 0},
+		{name: "everything fits", total: 4, visible: 10, top: 0, cursorRow: 1, cursorRows: 1, thumb: 1, start: 1},
+		{name: "long list at top", total: 100, visible: 10, top: 0, cursorRow: 0, cursorRows: 1, thumb: 1, start: 0},
+		{name: "long list middle", total: 100, visible: 10, top: 45, cursorRow: 49, cursorRows: 1, thumb: 1, start: 4},
+		{name: "long list bottom", total: 100, visible: 10, top: 90, cursorRow: 99, cursorRows: 1, thumb: 1, start: 9},
+		{name: "tall entry", total: 100, visible: 10, top: 0, cursorRow: 0, cursorRows: 5, thumb: 5, start: 0},
+		{name: "entry taller than window", total: 100, visible: 10, top: 0, cursorRow: 0, cursorRows: 50, thumb: 10, start: 0},
+		{name: "one row window", total: 30, visible: 1, top: 5, cursorRow: 5, cursorRows: 1, thumb: 1, start: 0},
+		{name: "cursor owns no row", total: 100, visible: 10, top: 0, cursorRows: 0, thumb: 1, start: 0},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			thumb, start := railGeometry(tt.total, tt.visible, tt.top)
+			thumb, start := railGeometry(tt.total, tt.visible, tt.top, tt.cursorRow, tt.cursorRows)
 			if thumb != tt.thumb || start != tt.start {
 				t.Fatalf("got thumb=%d start=%d, want thumb=%d start=%d", thumb, start, tt.thumb, tt.start)
 			}
@@ -38,7 +42,7 @@ func TestRailGeometry(t *testing.T) {
 }
 
 func TestScrollRailCells(t *testing.T) {
-	rail := scrollRail(make([]registry.Status, 100), 100, 5, 2, 0)
+	rail := scrollRail(make([]registry.Status, 100), 100, 5, 2, 0, 2, 1)
 	if len(rail) != 5 {
 		t.Fatalf("rail height = %d, want 5", len(rail))
 	}
@@ -49,7 +53,7 @@ func TestScrollRailCells(t *testing.T) {
 	}
 	// Every row keeps the same thin glyph; the thumb rows carry the status
 	// hue bold and the track rows carry it faint.
-	thumb, _ := railGeometry(100, 5, 2)
+	thumb, _ := railGeometry(100, 5, 2, 2, 1)
 	bold, faint := 0, 0
 	for _, cell := range rail {
 		switch {
@@ -68,13 +72,19 @@ func TestScrollRailCells(t *testing.T) {
 		t.Fatalf("faint rows = %d, want %d", faint, 5-thumb)
 	}
 
-	fits := scrollRail(make([]registry.Status, 3), 3, 5, 0, 0)
+	// A list that fits the window still shows a thumb of one entry, so the
+	// status hue never owns the whole rail.
+	fits := scrollRail(make([]registry.Status, 3), 3, 5, 0, 0, 0, 1)
 	for i, cell := range fits {
-		if !strings.Contains(cell, "\x1b[1;") {
-			t.Fatalf("a list that fits must show every row bold: %q", fits[i])
+		want := "\x1b[2;"
+		if i == 0 {
+			want = "\x1b[1;"
+		}
+		if !strings.Contains(cell, want) {
+			t.Fatalf("rail row %d = %q, want the %s style", i, cell, want)
 		}
 	}
-	if scrollRail(make([]registry.Status, 10), 10, 0, 0, 0) != nil {
+	if scrollRail(make([]registry.Status, 10), 10, 0, 0, 0, 0, 1) != nil {
 		t.Fatal("a zero-height window must have no rail")
 	}
 }
