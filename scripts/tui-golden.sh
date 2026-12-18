@@ -42,9 +42,10 @@ tmx() {
 # Usage:
 #   sh scripts/tui-golden.sh              compare both binaries against the goldens
 #   sh scripts/tui-golden.sh --update     rewrite tests/golden/<case>.txt
-#   SKIP_BUILD=1 sh scripts/tui-golden.sh reuse the binaries in the run dir
+#   SKIP_BUILD=1 sh scripts/tui-golden.sh reuse the shared binaries
 #   KEEP=1 sh scripts/tui-golden.sh       leave the toy server and run dir up
 #   TRACE=1 sh scripts/tui-golden.sh      trace every command, to find a hang
+#   CASES="120x30" sh scripts/tui-golden.sh  drive a subset of the cases
 #
 # Bounds. CASE_TIMEOUT caps one case in seconds, default 90. A case that
 # overruns is killed, its toy server dropped and the case reported as a
@@ -60,6 +61,7 @@ set -u
 
 REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 RUN=${TUI_GOLDEN_RUN:-${TMPDIR:-/tmp}/agent-sesh/tui-golden}
+. "$(dirname -- "$0")/lib-build.sh"
 
 # The picker shells out to plain `tmux`. Put the real tmux first on PATH so
 # the picker and tmx share one server: the real tmux honors TMUX_TMPDIR and
@@ -85,9 +87,7 @@ done
 
 # Terminal sizes to cover. The Go picker splits at 80 columns and clamps the
 # list column to 40..60, so every size exercises a different branch.
-CASES="120x30 120x40 200x50 230x30 80x24"
-# Seconds to let the load cascade and the preview settle before capturing.
-SETTLE=${SETTLE:-6}
+CASES=${CASES:-"120x30 120x40 200x50 230x30 80x24"}
 
 FAILED=0
 say() { printf '%s\n' "$*"; }
@@ -113,9 +113,6 @@ export TMUX_SOCKET=tui-golden.sock
 # would probe that server instead of the toy one.
 unset TMUX TMUX_PANE
 
-GO_BIN=$RUN/agent-sesh-go
-RUST_BIN=$RUN/agent-sesh-rust
-
 # Outside devenv no C compiler is on PATH and cargo then fails with
 # "linker cc not found". Fall back to a store gcc-wrapper before giving up.
 if ! command -v cc >/dev/null 2>&1; then
@@ -134,26 +131,26 @@ fi
 # One exit path for the toy server and the run artifacts, so a hang or an
 # abort cannot leak either. tmux prefixes the socket path with TMUX_TMPDIR.
 cleanup() {
+  # The shim segfaults on kill-server, so kill the toy server by socket
+  # path with the real tmux and then sweep the pids by socket name.
+  [ -n "$REAL_TMUX" ] && "$REAL_TMUX" -L "$SOCKET" kill-server 2>/dev/null || :
   tmx kill-server 2>/dev/null || :
+  kill_toy "$SOCKET"
   [ "$KEEP" = 1 ] && return 0
   rm -r "$RUN/state" 2>/dev/null || :
   rm -f "$RUN"/*.raw "$RUN"/*.txt "$RUN"/*.done 2>/dev/null || :
   return 0
 }
 trap cleanup EXIT
+sweep_toy_servers
 
 if [ "$SKIP_BUILD" = 1 ]; then
   [ -x "$GO_BIN" ] && [ -x "$RUST_BIN" ] || { say "SKIP_BUILD=1 but a binary is missing"; exit 1; }
 else
   section build
-  cleanup
   mkdir -p "$RUN"
-  # CGO off: the Go picker needs no cgo, and this keeps the build working
-  # outside devenv where no C compiler is on PATH.
-  (cd "$REPO" && CGO_ENABLED=0 go build -o "$GO_BIN" ./cmd/agent-sesh) || exit 1
+  ensure_build || { say "build failed"; exit 1; }
   pass "go build"
-  (cd "$REPO/rust/app" && cargo build --offline) || exit 1
-  cp "$REPO/rust/app/target/debug/agent-sesh" "$RUST_BIN"
   pass "cargo build"
 fi
 
@@ -254,50 +251,69 @@ drive() {
   wait_for_frame
   capture_into "$w" "$RUN/$case_name.$tag.idle.raw"
   # q/k/j type into the query now, so the query carries them.
-  tmx send-keys -t "$w" qkj
-  sleep 1
+  key_wait qkj
   capture_into "$w" "$RUN/$case_name.$tag.query.raw"
-  tmx send-keys -t "$w" Down
-  sleep 1
+  key_wait Down
   capture_into "$w" "$RUN/$case_name.$tag.scroll.raw"
   # Esc clears the query first, then quits.
-  tmx send-keys -t "$w" Escape
-  sleep 0.5
-  tmx send-keys -t "$w" Escape
-  sleep 1
+  key_wait Escape
+  key_wait Escape
+}
+
+# key_wait <keys...>: send the keys, then poll until the frame stops
+# changing. The poll exits on the first stable pair, so a fast frame costs
+# one poll and a slow frame costs the same as a fixed sleep.
+key_wait() {
+  tmx send-keys -t "$w" $*
+  capture_into "$w" "$RUN/$case_name.$tag.kw.raw"
+  stable=0
+  i=0
+  while [ "$i" -lt 16 ]; do
+    sleep 0.25
+    capture_into "$w" "$RUN/$case_name.$tag.kw2.raw"
+    if cmp -s "$RUN/$case_name.$tag.kw.raw" "$RUN/$case_name.$tag.kw2.raw"; then
+      stable=$((stable + 1))
+      [ "$stable" -ge 2 ] && break
+    else
+      stable=0
+      cp "$RUN/$case_name.$tag.kw2.raw" "$RUN/$case_name.$tag.kw.raw"
+    fi
+    i=$((i + 1))
+  done
 }
 
 # The Go footer carries no help text, so no string marks a ready frame for
 # both binaries. The picker loads the registry and pane previews async, so a
-# fixed settle still catches mid-load frames. Wait until two captures agree.
+# fixed settle still catches mid-load frames. Poll instead: wait until a
+# seeded session name lands, then hold two equal captures so async pane
+# previews cannot rewrite the frame between the settle and the idle capture.
 wait_for_frame() {
-  # Ready means the registry landed: the first seeded session names the
-  # frame. Then hold two equal captures so async pane previews cannot
-  # rewrite the frame between the settle and the idle capture.
+  # Ready means the registry landed: a seeded session name marks the frame.
+  # The id never prints, so the session name is the marker.
   i=0
-  while [ "$i" -lt 45 ]; do
+  while [ "$i" -lt 30 ]; do
     capture_into "$w" "$RUN/$case_name.$tag.settle.raw"
-    rg -q golden-alpha "$RUN/$case_name.$tag.settle.raw" && break
-    sleep 1
+    rg -q golddef "$RUN/$case_name.$tag.settle.raw" && break
+    sleep 0.5
     i=$((i + 1))
   done
-  # The preview pane scrolls to the buffer tail after load. Give that jump
-  # time to land before the stability check starts.
-  sleep 3
   capture_into "$w" "$RUN/$case_name.$tag.settle2.raw"
-  sleep 1
-  capture_into "$w" "$RUN/$case_name.$tag.settle3.raw"
+  cp "$RUN/$case_name.$tag.settle2.raw" "$RUN/$case_name.$tag.settle3.raw"
   i=0
-  while [ "$i" -lt 5 ]; do
+  while [ "$i" -lt 10 ]; do
+    sleep 0.5
+    capture_into "$w" "$RUN/$case_name.$tag.settle3.raw"
     cmp -s "$RUN/$case_name.$tag.settle2.raw" "$RUN/$case_name.$tag.settle3.raw" && break
     cp "$RUN/$case_name.$tag.settle3.raw" "$RUN/$case_name.$tag.settle2.raw"
-    sleep 1
-    capture_into "$w" "$RUN/$case_name.$tag.settle3.raw"
     i=$((i + 1))
   done
 }
 
 section fixture
+# One toy server for every case: seed it once and let the cases share the
+# panes. drive() reseeds the registry before each binary, so the server
+# itself never needs a rebuild.
+seed
 
 # run_case <case> — seeds the toy server and drives both binaries under a
 # watchdog. The subshell marks its own completion; a missing mark means the
@@ -308,7 +324,6 @@ run_case() {
   mark=$RUN/$case_name.done
   rm -f "$mark"
   (
-    seed
     drive "$GO_BIN" "$case_name" go
     drive "$RUST_BIN" "$case_name" rust
     : >"$mark"
@@ -345,6 +360,76 @@ for case_name in $CASES; do
   done
 
   golden=$GOLDEN/$case_name.txt
+  # Rail gate: the rail owns one row per visible list row, so its length is
+  # `height - footerLines`. The Go tea runtime drops the top frame row, so the
+  # Go capture reads one row short of the Rust one.
+  rail_rows() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" | grep -c '││'; }
+  case_height=${case_name#*x}
+  want_rail=$((case_height - 4))
+  rust_rail=$(rail_rows "$RUN/$case_name.rust.idle.txt")
+  go_rail=$(rail_rows "$RUN/$case_name.go.idle.txt")
+  if [ "$rust_rail" = "$want_rail" ]; then
+    pass "$case_name rail rows ($rust_rail)"
+  else
+    FAILED=$((FAILED + 1))
+    printf '  FAIL  %s rail rows got=%s want=%s\n' "$case_name" "$rust_rail" "$want_rail"
+  fi
+  if [ $((rust_rail - go_rail)) -eq 1 ]; then
+    pass "$case_name rail parity"
+  else
+    FAILED=$((FAILED + 1))
+    printf '  FAIL  %s rail parity go=%s rust=%s want rust = go + 1\n' "$case_name" "$go_rail" "$rust_rail"
+  fi
+  # Rail column gate: the rail owns one column between the list and the
+  # preview. Both binaries must paint the same glyph and the same SGR there.
+  # The column is the first pair of rail glyphs in a row.
+  rail_col() {
+    sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" |
+      awk '{ i = index($0, "││"); if (i) { print i; exit } }'
+  }
+  # Per-row SGR codes of the rail cell, normalized: collect the escape run
+  # in front of the rail glyph, split on semicolons and sort, because Go and
+  # Rust emit the same codes in a different order.
+  rail_sgr() {
+    awk -v col="$2" '
+      BEGIN { esc = sprintf("%c", 27) }
+      {
+        vis = 0; buf = ""; n = length($0); i = 1
+        while (i <= n) {
+          c = substr($0, i, 1)
+          if (c == esc && substr($0, i + 1, 1) == "[") {
+            j = index(substr($0, i + 1), "m")
+            if (j > 0) {
+              e = substr($0, i, j)
+              buf = (buf == "" ? e : buf ";" e)
+              i = i + j
+              continue
+            }
+          }
+          buf = ""
+          vis++
+          if (vis == col) { print buf; break }
+          i++
+        }
+      }' "$1" |
+      tr ';' '\n' | sort | uniq -c | tr '\n' ' '
+  }
+  rc=$(rail_col "$RUN/$case_name.rust.idle.txt")
+  gc=$(rail_col "$RUN/$case_name.go.idle.txt")
+  if [ -n "$rc" ] && [ "$rc" = "$gc" ]; then
+    pass "$case_name rail column ($rc)"
+  else
+    FAILED=$((FAILED + 1))
+    printf '  FAIL  %s rail column go=%s rust=%s\n' "$case_name" "$gc" "$rc"
+  fi
+  rs=$(rail_sgr "$RUN/$case_name.rust.idle.raw" "$rc")
+  gs=$(rail_sgr "$RUN/$case_name.go.idle.raw" "$gc")
+  if [ -n "$rs" ] && [ "$rs" = "$gs" ]; then
+    pass "$case_name rail sgr"
+  else
+    FAILED=$((FAILED + 1))
+    printf '  FAIL  %s rail sgr\n        rust: %s\n        go:   %s\n' "$case_name" "$rs" "$gs"
+  fi
   # Goldens come from the Rust run: the Go tea runtime drops the top frame
   # row when the view is one row taller than the window, so the Go capture
   # shifts by one at 30-row cases and cannot gate both binaries.

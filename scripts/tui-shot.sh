@@ -73,6 +73,7 @@ PIX_W=$((WIDTH * CELL_W))
 PIX_H=$((HEIGHT * CELL_H))
 
 RUN=${TUI_SHOT_RUN:-/tmp/agent-sesh/tui-shot}
+. "$(dirname -- "$0")/lib-build.sh"
 GO_BIN=$RUN/agent-sesh-go
 RUST_BIN=$RUN/agent-sesh-rust
 SOCK_TOY=shot-toy.sock
@@ -119,21 +120,14 @@ chmod +x "$RUN/bin/tmux"
 
 build() {
   [ "${SKIP_BUILD:-0}" = 1 ] && [ -x "$GO_BIN" ] && [ -x "$RUST_BIN" ] && return 0
-  cd "$REPO" || exit 1
-  CGO_ENABLED=0 go build -o "$GO_BIN" ./cmd/agent-sesh || exit 1
-  if [ "${SKIP_BUILD:-0}" != 1 ]; then
-    cc=$(command -v cc 2>/dev/null) ||
-      cc=$(ls -d /nix/store/*gcc-wrapper*/bin/cc 2>/dev/null | head -1) || :
-    triple=$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')
-    if [ -n "$cc" ] && [ -n "$triple" ]; then
-      export CC="$cc"
-      export "CARGO_TARGET_$(printf '%s' "$triple" | tr 'a-z-' 'A-Z_')_LINKER=$cc"
-    fi
-    (cd rust/app && cargo build --release 2>/dev/null) || exit 1
-    cp "$REPO/rust/app/target/release/agent-sesh" "$RUST_BIN" 2>/dev/null ||
-      RUST_BIN=
+  # Rebuild only what went stale: one binary pair serves every script.
+  if bin_stale "$GO_BIN" "$REPO/cmd" "$REPO/internal" "$REPO/go.mod" "$REPO/go.sum"; then
+    build_go || exit 1
   fi
-  [ -x "$RUST_BIN" ] || RUST_BIN=
+  if bin_stale "$RUST_BIN" "$REPO/rust"; then
+    build_rust || exit 1
+  fi
+  return 0
 }
 
 seed() {

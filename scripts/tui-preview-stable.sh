@@ -19,6 +19,7 @@
 set -u
 
 REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+. "$(dirname -- "$0")/lib-build.sh"
 RUN=${PREVIEW_RUN:-/tmp/agent-sesh/preview-stable}
 SOCK=preview-stable.sock
 W=${W:-200}
@@ -40,6 +41,9 @@ fail() {
 }
 FAILED=0
 
+# The shim segfaults on kill-server, so a killed run leaks its toy server.
+sweep_toy_servers
+
 # --- tool discovery ---------------------------------------------------------
 # The picker shells out to plain `tmux`. A vtmux shim on PATH ignores -L and
 # pins the default server, so prefer a store tmux that is not vtmux and put
@@ -60,20 +64,13 @@ tm() { "$TMUX_REAL" -f /dev/null -L "$SOCK" "$@"; }
 
 # --- build ------------------------------------------------------------------
 if [ "$SKIP_BUILD" != 1 ]; then
-  cc=$(command -v cc 2>/dev/null) || cc=$(find_store gcc-wrapper cc 2>/dev/null) || cc=
-  triple=$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')
-  if [ -n "$cc" ] && [ -n "$triple" ]; then
-    export CC=$cc
-    upper=$(printf '%s' "$triple" | tr 'a-z-' 'A-Z_')
-    export "CARGO_TARGET_${upper}_LINKER=$cc"
-  fi
-  say "build: cargo build (rust/app)"
-  (cd "$REPO/rust/app" && cargo build) >/tmp/agent-sesh/preview-stable.build.log 2>&1 || {
+  say "build: shared rust binary"
+  ensure_build >"$RUN.build.log" 2>&1 || {
     say "cargo build failed"
-    tail -15 /tmp/agent-sesh/preview-stable.build.log
+    tail -15 "$RUN.build.log"
     exit 1
   }
-  cp "$REPO/rust/app/target/debug/agent-sesh" "$BIN"
+  cp "$RUST_BIN" "$BIN"
 fi
 [ -x "$BIN" ] || { say "no binary at $BIN"; exit 1; }
 
@@ -110,6 +107,7 @@ tm new-session -d -s drive -x "$W" -y "$H" "$BIN pick"
 
 cleanup() {
   tm kill-server 2>/dev/null || true
+  kill_toy "$SOCK"
 }
 trap cleanup EXIT
 ( sleep "$TIMEOUT"; kill -TERM $$ ) &
@@ -120,7 +118,28 @@ WD=$!
 # runs to the right border. Cut columns 62..cw out of every line.
 REGION="$RUN/region"
 capture() { # capture <label> [ok-empty] [width]
-  sleep "$SETTLE"
+  # Poll until the frame stops changing, capped at SETTLE. The preview live
+  # refresh keeps the frame moving for up to 1.2 s after a keystroke, so a
+  # fixed sleep both waits too long and can still catch a mid-refresh frame.
+  # Require the frame quiet for SETTLE seconds, not one stable pair: a
+  # mid-refresh pair would freeze a half-drawn frame.
+  n=0
+  run=0
+  need=$(awk -v s="$SETTLE" 'BEGIN { m = int(s * 10); if (m < 1) m = 1; print m }')
+  max=$((need / 2 + 10))
+  prev=$(tm capture-pane -p -t drive 2>/dev/null | cksum)
+  while [ "$n" -lt "$max" ]; do
+    sleep 0.2
+    cur=$(tm capture-pane -p -t drive 2>/dev/null | cksum)
+    if [ "$cur" = "$prev" ]; then
+      run=$((run + 1))
+    else
+      run=0
+      prev=$cur
+    fi
+    [ $((run * 2)) -ge "$need" ] && break
+    n=$((n + 1))
+  done
   cw=${3:-$W}
   tm capture-pane -p -t drive >"$RUN/cap-$1.txt" 2>&1
   awk -v from=62 '{ print substr($0, from) }' "$RUN/cap-$1.txt" \
