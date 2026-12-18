@@ -48,6 +48,8 @@ const SUBAGENT_SCRIPT_MARKER: &str = "subagent-scripts";
 /// bridge-visible effect, so it is not ported.
 fn exec_output(name: &str, argv: &[&str]) -> Result<String, String> {
     let owned: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+    let name = name.to_string();
+    let name_for_log = name.clone();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let result = Command::new(&owned[0])
@@ -60,10 +62,19 @@ fn exec_output(name: &str, argv: &[&str]) -> Result<String, String> {
             Ok(output) if output.status.success() => {
                 Ok(String::from_utf8_lossy(&output.stdout).into_owned())
             }
-            Ok(output) => Err(format!(
-                "exit status {}",
-                output.status.code().unwrap_or(-1)
-            )),
+            Ok(output) => {
+                eprintln!(
+                    "[tmux-fail] {} rc={} argv={:?} stderr={}",
+                    name_for_log,
+                    output.status.code().unwrap_or(-1),
+                    owned,
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                Err(format!(
+                    "exit status {}",
+                    output.status.code().unwrap_or(-1)
+                ))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
                 "exec: {:?}: executable file not found in $PATH",
                 owned[0]

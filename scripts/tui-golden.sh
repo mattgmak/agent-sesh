@@ -394,11 +394,14 @@ for case_name in $CASES; do
     FAILED=$((FAILED + 1))
     printf '  FAIL  %s rail glyph got=%s want=%s solid blocks\n' "$case_name" "$rust_glyph" "$want_rail"
   fi
-  if [ $((rust_rail - go_rail)) -eq 1 ]; then
+  # Both pickers own `visibleCount` rows and the rail fills them, so the two
+  # rail counts must match. The Go body no longer overflows the pane, so tea
+  # drops no rail row.
+  if [ $((rust_rail - go_rail)) -eq 0 ]; then
     pass "$case_name rail parity"
   else
     FAILED=$((FAILED + 1))
-    printf '  FAIL  %s rail parity go=%s rust=%s want rust = go + 1\n' "$case_name" "$go_rail" "$rust_rail"
+    printf '  FAIL  %s rail parity go=%s rust=%s want rust = go\n' "$case_name" "$go_rail" "$rust_rail"
   fi
   # Rail column gate: the rail owns one column between the list and the
   # preview. Both binaries must paint the same glyph and the same SGR there.

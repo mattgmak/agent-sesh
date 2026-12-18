@@ -152,16 +152,6 @@ func clipLinesUncached(text string, width, rows int) string {
 	for len(lines) > 1 && strings.TrimSpace(lines[len(lines)-1]) == "" {
 		lines = lines[:len(lines)-1]
 	}
-	// A capture that lands mid repaint holds the old screen above the new one.
-	// A long blank band separates the two blocks. Drop the block above the
-	// last long band, so the stale head cannot survive above the new tail.
-	band := rows / 4
-	if band < 6 {
-		band = 6
-	}
-	if cut, ok := staleHeadCut(lines, band, rows); ok {
-		lines = lines[cut:]
-	}
 	for len(lines) > 1 && strings.TrimSpace(lines[0]) == "" {
 		lines = lines[1:]
 	}
@@ -178,49 +168,83 @@ func clipLinesUncached(text string, width, rows int) string {
 	return strings.Join(lines, "\n")
 }
 
-// staleHeadCut returns the index where the stale head ends. The trailing
-// block holds the new screen. A blank band of band rows or more above it, or
-// a trailing block as long as the band, marks the seam between old and new
-// screen. A capture without such a seam keeps every line.
-func staleHeadCut(lines []string, band, rows int) (int, bool) {
-	// Walk the trailing block back while consecutive lines share one text
-	// signature, so the walk stops at the seam between the old screen and
-	// the new one even when no blank row separates them.
-	end := len(lines)
-	for end > 1 && signature(lines[end-1]) == signature(lines[end-2]) {
-		end--
+// previewNormW and previewNormH carry the inner preview geometry. The
+// WindowSizeMsg and the fetch path set them, so storePreviewCapture can
+// normalise a capture to one shape before it stores it.
+var (
+	previewNormW = 0
+	previewNormH = 0
+)
+
+func setPreviewNormSize(width, height, paneWidth int) {
+	cols := previewColsFor(width, paneWidth)
+	if cols == 0 {
+		previewNormW = 0
+	} else {
+		previewNormW = previewInnerWidth(cols)
 	}
-	for end > 0 && end < len(lines) && signature(lines[end-1]) == signature(lines[end]) {
-		end--
-	}
-	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
-		end--
-	}
-	tail := len(lines) - end
-	start := end
-	for start > 0 && strings.TrimSpace(lines[start-1]) == "" {
-		start--
-	}
-	gap := end - start
-	if start > 0 && (gap >= band || tail >= band) {
-		return end, true
-	}
-	return 0, false
+	previewNormH = previewInnerHeight(height)
 }
 
-// signature returns the text signature of a line: digits removed, first
-// eight columns kept. Marker lines of one screen share a signature, so a
-// seam between screens shows up as a signature change.
-func signature(line string) string {
-	var out []rune
-	for _, c := range line {
-		if c >= '0' && c <= '9' {
-			continue
+// normalizeCapture gives one capture one shape: drop the trailing blank rows,
+// trim trailing whitespace per line, drop the leading blank rows, keep the
+// tail rows, then clip and pad every line to width and pad the block to
+// `rows` lines. Every stored capture holds the same shape, so a capture that
+// landed mid repaint can never reach the screen.
+func normalizeCapture(text string, width, rows int) string {
+	if width < 1 || rows < 1 {
+		return text
+	}
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	for len(lines) > 1 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	for i := range lines {
+		lines[i] = trimLineEnd(lines[i])
+	}
+	for len(lines) > 1 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	if len(lines) > rows {
+		lines = lines[len(lines)-rows:]
+	}
+	for i := range lines {
+		lines[i] = padToWidth(clipLine(lines[i], width), width)
+	}
+	blank := padToWidth("", width)
+	for len(lines) < rows {
+		lines = append(lines, blank)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// normalizeCaptureStored normalises with the current preview geometry.
+func normalizeCaptureStored(text string) string {
+	if previewNormW < 1 || previewNormH < 1 {
+		return text
+	}
+	return normalizeCapture(text, previewNormW, previewNormH)
+}
+
+// trimLineEnd trims trailing spaces that sit before a trailing SGR escape run.
+func trimLineEnd(line string) string {
+	b := []byte(line)
+	i := len(b)
+	if i >= 3 && b[i-1] == 'm' {
+		j := i - 1
+		for j > 0 && (b[j-1] >= '0' && b[j-1] <= '9' || b[j-1] == ';') {
+			j--
 		}
-		out = append(out, c)
-		if len(out) >= 8 {
-			break
+		if j >= 2 && b[j-1] == '[' && b[j-2] == 0x1b {
+			return strings.TrimRight(line[:j-2], " \t") + line[j-2:]
 		}
 	}
-	return string(out)
+	return strings.TrimRight(line, " \t")
+}
+
+func padToWidth(line string, width int) string {
+	if pad := width - StringWidth(line); pad > 0 {
+		return line + strings.Repeat(" ", pad)
+	}
+	return line
 }

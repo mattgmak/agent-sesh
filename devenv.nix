@@ -114,6 +114,14 @@
       sh scripts/tui-preview-stable.sh
       echo "ok"
 
+      # The exact-preview gate compares the preview region cell for cell
+      # against the expected block for both binaries.
+      echo "=== tui-preview-exact ==="
+      sh scripts/tui-preview-exact.sh
+      BIN="''${AGENT_SESH_BIN_DIR:-/tmp/agent-sesh/bin}/agent-sesh-go" \
+        PREVIEW_COL=63 PREVIEW_W=137 sh scripts/tui-preview-exact.sh
+      echo "ok"
+
       echo "All checks passed."
     '';
   };

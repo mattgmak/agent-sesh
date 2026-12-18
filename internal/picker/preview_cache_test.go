@@ -52,6 +52,9 @@ func previewTestModel(t *testing.T) model {
 	m.width = 120
 	m.height = 24
 	m.syncInputWidth()
+	t.Cleanup(func() {
+		previewNormW, previewNormH = 0, 0
+	})
 	return m
 }
 
@@ -120,13 +123,18 @@ func TestPreviewCacheStaysInsideTheCap(t *testing.T) {
 func TestPreviewCacheServesIdenticalCapture(t *testing.T) {
 	calls := stubCapture(t, "pane v1", "pane v1", "pane v2")
 	m := previewTestModel(t)
+	// The fetch path normalises the capture to the preview geometry, so the
+	// test compares against the same normalisation.
+	setPreviewNormSize(m.width, m.height, m.previewPaneWidth)
+	want1 := normalizeCaptureStored("pane v1")
+	want2 := normalizeCaptureStored("pane v2")
 
 	runPreviewCmd(t, &m, (&m).schedulePreview())
-	if m.previewContent != "pane v1" {
-		t.Fatalf("first capture = %q", m.previewContent)
+	if m.previewContent != want1 {
+		t.Fatalf("first capture = %q, want %q", m.previewContent, want1)
 	}
 	key := m.previewKey
-	if key != previewContentKey("pane v1") {
+	if key != previewContentKey(want1) {
 		t.Fatalf("previewKey = %d, want the capture hash", key)
 	}
 
@@ -147,7 +155,7 @@ func TestPreviewCacheServesIdenticalCapture(t *testing.T) {
 	// Third capture returns new bytes: the cached render is invalidated.
 	m.previewLastFetch = time.Time{}
 	runPreviewCmd(t, &m, (&m).schedulePreview())
-	if m.previewContent != "pane v2" {
+	if m.previewContent != want2 {
 		t.Fatalf("previewContent = %q, want the new bytes", m.previewContent)
 	}
 	if m.previewKey == key {
@@ -160,10 +168,13 @@ func TestBusyPaneRefetchesWhileStatusIsUnchanged(t *testing.T) {
 	// Status+ToolName key froze the preview here.
 	calls := stubCapture(t, "spinner frame 1", "spinner frame 2")
 	m := previewTestModel(t)
+	setPreviewNormSize(m.width, m.height, m.previewPaneWidth)
+	want1 := normalizeCaptureStored("spinner frame 1")
+	want2 := normalizeCaptureStored("spinner frame 2")
 
 	runPreviewCmd(t, &m, (&m).schedulePreview())
-	if m.previewContent != "spinner frame 1" {
-		t.Fatalf("first capture = %q", m.previewContent)
+	if m.previewContent != want1 {
+		t.Fatalf("first capture = %q, want %q", m.previewContent, want1)
 	}
 	if m.sessions[0].Status != registry.StatusWorking || m.sessions[0].ToolName != "" {
 		t.Fatalf("test needs an unchanged working session, got %+v", m.sessions[0])
@@ -175,7 +186,7 @@ func TestBusyPaneRefetchesWhileStatusIsUnchanged(t *testing.T) {
 		t.Fatal("busy pane froze: no capture after an unchanged status")
 	}
 	runPreviewCmd(t, &m, cmd)
-	if m.previewContent != "spinner frame 2" {
+	if m.previewContent != want2 {
 		t.Fatalf("previewContent = %q, want the second frame", m.previewContent)
 	}
 	if *calls != 2 {

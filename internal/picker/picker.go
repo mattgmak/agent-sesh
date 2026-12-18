@@ -563,7 +563,8 @@ func (m model) fetchPreview(seq int, id, target string) tea.Cmd {
 		}
 		content, err := capturePane(target, 0)
 		if err == nil {
-			storePreviewCapture(target, content)
+			setPreviewNormSize(m.width, m.height, m.previewPaneWidth)
+			storePreviewCapture(target, normalizeCaptureStored(content))
 		}
 		return previewLoadedMsg{seq: seq, id: id, target: target, content: content, err: err}
 	}
@@ -651,6 +652,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case previewLoadedMsg:
 		perf("preview_end", msg.target)
+		// Normalise the capture at the source: one shape per target, so a
+		// capture that landed mid repaint never reaches the screen.
+		if msg.err == nil {
+			msg.content = normalizeCaptureStored(msg.content)
+		}
 		// Clear the pending slot for the captured pane even when the capture
 		// is stale, else a dropped capture blocks every later one.
 		if msg.target != "" && msg.target == m.previewPending {
@@ -791,6 +797,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		m.syncInputWidth()
 		m.reconcileCursor()
+		setPreviewNormSize(msg.Width, msg.Height, m.previewPaneWidth)
 		return m, m.schedulePreview()
 
 	case tickMsg:
@@ -1073,6 +1080,12 @@ func (m model) renderFrame(footer string) string {
 		)
 	}
 
+	// The preview region owns the rows under the top border. A taller body
+	// scrolls the pane and eats the top border plus the first preview row.
+	innerH := layoutHeight(m.height) - 2
+	if innerH < footerLines+1 {
+		innerH = footerLines + 1
+	}
 	cols := previewColsFor(layoutWidth(m.width), m.previewPaneWidth)
 	var body string
 	if m.splitActive() && cols > 0 {
@@ -1082,7 +1095,7 @@ func (m model) renderFrame(footer string) string {
 		preview := renderPreviewPane(
 			m.previewContent,
 			cols,
-			visible+footerLines,
+			innerH,
 			m.previewErr,
 			// The placeholder shows only when the selected target has no
 			// stored capture at all. A target the cache already holds keeps

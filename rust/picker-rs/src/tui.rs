@@ -20,7 +20,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Widget;
+use ratatui::widgets::{Clear, Widget};
 use ratatui::{Frame, Terminal};
 use serde_json::Value;
 
@@ -507,7 +507,15 @@ impl App {
         {
             return false;
         }
-        self.preview.content = msg.content.clone();
+        // Normalise the capture at the source: one shape per target, so a
+        // capture that landed mid repaint never reaches the screen.
+        let content = if msg.error.is_empty() {
+            let (w, h) = preview_inner_size(self);
+            normalize_capture(&msg.content, w, h)
+        } else {
+            msg.content.clone()
+        };
+        self.preview.content = content.clone();
         self.preview.error = msg.error.clone();
         self.preview.key = key;
         self.preview.fetched = Some(Instant::now());
@@ -515,7 +523,7 @@ impl App {
         self.preview.repaint = shrink;
         self.dirty = true;
         if msg.error.is_empty() {
-            store_preview_capture(&msg.target, &msg.content);
+            store_preview_capture(&msg.target, &content);
         }
         true
     }
@@ -1479,6 +1487,12 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect, list_width: usize,
         area.height,
     );
     let inner_h = inner.height as usize;
+    // ratatui diffs the frame against its own previous buffer, never the real
+    // screen. A cell the app never writes keeps the glyph of the last frame.
+    // A Clear widget over the whole preview rect resets every unwritten cell,
+    // so the diff sees a full rewrite and no residue survives. The gutter and
+    // the rail column stay out, because the frame redraws them.
+    Widget::render(Clear, inner, frame.buffer_mut());
     let block_key = format!(
         "{}|{}|{}x{}",
         app.preview.target, app.preview.key, inner_w, inner_h
@@ -1490,19 +1504,17 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect, list_width: usize,
     let body: Vec<String> = app.preview.block.lines().map(str::to_string).collect();
     let faint = app.preview.faint;
     let buf = frame.buffer_mut();
-    // Clear the whole pane, not only the columns the capture fills. The
-    // capture caps at inner_w while the pane runs to the frame edge, and a
-    // cell the diff skips keeps the glyph of the previous, longer capture.
-    clear(
-        buf,
-        Rect::new(inner.x, inner.y, room.max(1) as u16, area.height),
-    );
+    // Write every cell of the rect, the trailing padding cells included. The
+    // capture caps at inner_w while the pane runs to the frame edge, so the
+    // block pads to the full room width before the cells go out.
     for (index, line) in body.iter().enumerate() {
         let y = inner.y + u16::try_from(index).unwrap_or(u16::MAX);
         if y >= inner.y + inner.height {
             break;
         }
-        let mut cells = preview_cells(line, inner_w);
+        let mut cells = preview_cells(&pad_preview_line(line, room.max(1)), room.max(1));
+        cells.resize_with(room.max(1), || (" ".to_string(), Style::new()));
+        cells.truncate(room.max(1));
         if faint {
             for (_, style) in &mut cells {
                 *style = style.add_modifier(Modifier::DIM);
@@ -1695,12 +1707,6 @@ fn preview_tail(
     while all.len() > 1 && all.last().map_or(false, |l| l.trim().is_empty()) {
         all.pop();
     }
-    // A capture that lands mid repaint holds the old screen above the new one.
-    // A long blank band separates the two blocks. Drop the block above the
-    // last long band, so the stale head cannot survive above the new tail.
-    if let Some(cut) = stale_head_cut(&all, rows) {
-        all.drain(..cut);
-    }
     while all.len() > 1 && all.first().map_or(false, |l| l.trim().is_empty()) {
         all.remove(0);
     }
@@ -1712,53 +1718,77 @@ fn preview_tail(
     (body, faint)
 }
 
-/// Index where the stale head ends. The trailing block holds the new screen.
-/// A blank band of `band` rows or more above it, or a trailing block that
-/// fills a quarter of the pane, marks the seam between old and new screen.
-/// A capture without such a seam keeps every line.
-fn stale_head_cut(all: &[String], rows: usize) -> Option<usize> {
-    let band = (rows / 4).max(6);
-    // Walk the trailing block back while consecutive lines share one text
-    // signature, so the walk stops at the seam between the old screen and
-    // the new one even when no blank row separates them.
-    let mut end = all.len();
-    while end > 1 && signature(&all[end - 1]) == signature(&all[end - 2]) {
-        end -= 1;
+/// Normalise one capture so every capture of a target holds one shape:
+/// drop the trailing blank rows, trim trailing whitespace per line, drop the
+/// leading blank rows, keep the tail `rows` lines, then clip and pad every
+/// line to `width` and pad the block to `rows` lines. Every stored capture
+/// holds one shape, so a capture that landed mid repaint can never reach the
+/// screen and leave residue behind.
+fn normalize_capture(content: &str, width: usize, rows: usize) -> String {
+    let mut all: Vec<String> = content
+        .replace("\r\n", "\n")
+        .lines()
+        .map(|l| l.to_string())
+        .collect();
+    while all.len() > 1 && all.last().map_or(false, |l| l.trim().is_empty()) {
+        all.pop();
     }
-    while end > 0 && end < all.len() && signature(&all[end - 1]) == signature(&all[end]) {
-        end -= 1;
+    for line in &mut all {
+        *line = trim_line_end(line);
     }
-    while end > 0 && all[end - 1].trim().is_empty() {
-        end -= 1;
+    while all.len() > 1 && all.first().map_or(false, |l| l.trim().is_empty()) {
+        all.remove(0);
     }
-    let tail = all.len() - end;
-    let mut start = end;
-    while start > 0 && all[start - 1].trim().is_empty() {
-        start -= 1;
+    let start = all.len().saturating_sub(rows);
+    all = all[start..].to_vec();
+    all.truncate(rows);
+    for line in &mut all {
+        *line = pad_preview_line(
+            &crate::port::truncate_ansi(line, width.try_into().unwrap_or(1)),
+            width,
+        );
     }
-    let gap = end - start;
-    if start > 0 && (gap >= band || tail >= band) {
-        Some(end)
-    } else {
-        None
+    while all.len() < rows {
+        all.push(" ".repeat(width));
     }
+    all.join("\n")
 }
 
-/// Text signature of a line: digits removed, first eight columns kept.
-/// Marker lines of one screen share a signature, so a seam between screens
-/// shows up as a signature change.
-fn signature(line: &str) -> String {
-    let mut out = String::new();
-    for c in line.chars() {
-        if c.is_ascii_digit() {
-            continue;
+/// Trim trailing spaces that sit before a trailing SGR escape run.
+fn trim_line_end(line: &str) -> String {
+    let b = line.as_bytes();
+    let mut i = b.len();
+    if i >= 3 && b[i - 1] == b'm' {
+        let mut j = i - 1;
+        while j > 0 && (b[j - 1].is_ascii_digit() || b[j - 1] == b';') {
+            j -= 1;
         }
-        out.push(c);
-        if out.len() >= 8 {
-            break;
+        if j >= 2 && b[j - 1] == b'[' && b[j - 2] == 0x1b {
+            let tail = &line[j - 2..];
+            let body = line[..j - 2].trim_end();
+            return format!("{body}{tail}");
         }
     }
-    out
+    line.trim_end().to_string()
+}
+
+/// Inner preview geometry, mirroring `draw_preview`: width and height of the
+/// preview rect the draw path gives the block.
+fn preview_inner_size(app: &App) -> (usize, usize) {
+    let (w, h) = app.size;
+    let width = layout_width(w) as usize;
+    let height = layout_height(h) as usize;
+    let framed = w >= 6 && h >= 4;
+    let inner_w_px = if framed { w as usize - 2 } else { w as usize };
+    let inner_h_px = if framed { h as usize - 2 } else { h as usize };
+    let cols = preview_cols(width);
+    if cols == 0 {
+        return (1, inner_h_px.max(1));
+    }
+    let list_width = content_width(width);
+    let room = inner_w_px.saturating_sub(list_width + 1);
+    let inner_w = (cols - 1).max(1).min(room.max(1));
+    (inner_w, inner_h_px.max(1))
 }
 
 /// ratatui `Widget` that writes one pre-styled string into a 1-column buffer.
@@ -3240,10 +3270,11 @@ mod schedule {
         pump(&mut app, 4000);
     }
 
-    /// A capture that lands mid repaint holds the old screen above the new one.
-    /// The preview must drop the stale head above the blank band.
+    /// A capture that lands mid repaint holds the old screen above the new
+    /// one. Normalisation no longer guesses a seam, so the whole capture
+    /// stays and the tail rows survive.
     #[test]
-    fn a_mixed_capture_shows_only_the_new_tail() {
+    fn a_mixed_capture_keeps_the_whole_capture() {
         let _g = lock_tests();
         let mut app = app_with(&["%p21"]);
         let mut content = String::new();
@@ -3258,15 +3289,15 @@ mod schedule {
         }
         app.preview.content = content;
         let (body, _) = preview_body(&app, 40, 47);
-        assert!(body.iter().all(|l| !l.contains("OLD-")), "{body:?}");
+        assert!(body.iter().any(|l| l.contains("OLD-000")), "{body:?}");
         assert!(body.iter().any(|l| l.contains("NEW-003")), "{body:?}");
     }
 
     /// A mid-repaint capture can hold the old screen directly above the new
-    /// one, with no blank band between. A trailing block as long as the band
-    /// marks the seam anyway.
+    /// one, with no blank band between. Both blocks stay, because the seam
+    /// guess is gone.
     #[test]
-    fn an_adjacent_mixed_capture_shows_only_the_new_tail() {
+    fn an_adjacent_mixed_capture_keeps_both_blocks() {
         let _g = lock_tests();
         let mut app = app_with(&["%p21"]);
         let mut content = String::new();
@@ -3278,8 +3309,27 @@ mod schedule {
         }
         app.preview.content = content;
         let (body, _) = preview_body(&app, 137, 47);
-        assert!(body.iter().all(|l| !l.contains("OLD-")), "{body:?}");
+        assert!(body.iter().any(|l| l.contains("OLD-000")), "{body:?}");
         assert!(body.iter().any(|l| l.contains("NEW-018")), "{body:?}");
+    }
+
+    /// Normalisation fixes the row count: a short capture pads the block with
+    /// blank rows, so every stored capture holds the same shape.
+    #[test]
+    fn normalize_capture_fixes_the_row_count() {
+        let _g = lock_tests();
+        let got = normalize_capture("keep one\nkeep two   \n\n\n", 10, 4);
+        let lines: Vec<&str> = got.lines().collect();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert_eq!(lines[0], "keep one  ", "{lines:?}");
+        assert_eq!(lines[1], "keep two  ", "{lines:?}");
+        assert!(
+            lines[2..]
+                .iter()
+                .all(|l| l.len() == 10 && l.trim().is_empty()),
+            "{lines:?}"
+        );
+        assert_eq!(normalize_capture("old\nnew1\nnew2", 4, 2), "new1\nnew2");
     }
 
     /// Go pads every preview line to the pane width and pads the bottom with

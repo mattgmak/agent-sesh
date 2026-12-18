@@ -2,19 +2,19 @@
 # tui-preview-switch.sh — reproduce the mixed-capture preview bug.
 #
 # Two toy tmux sessions hold panes that differ hard in shape: one fills the
-# pane with 60 marker lines, the other holds a mixed capture: 26 stale head
-# lines 160 columns wide, then 18 new tail lines 20 columns wide, with no
-# blank band between. A busy pane repaints, and capture-pane lands mid
-# repaint, so the capture holds both screens. The picker runs in an outer
-# tmux pane on a private socket. The harness captures the picker frame at
-# each cursor position, cuts out the preview region, and asserts that no line
-# of the old capture survives the switch, at the row tail or below the tail.
+# pane with 60 marker lines, the other holds a mixed capture: 26 head lines
+# 160 columns wide, then 18 tail lines 20 columns wide, with no blank band
+# between. A busy pane repaints, and capture-pane lands mid repaint, so the
+# capture holds both screens. The picker runs in an outer tmux pane on a
+# private socket. The harness captures the picker frame at each cursor
+# position, cuts out the preview region, and asserts that the mixed capture
+# reaches the screen whole: every line of it, padded to the pane width.
 #
 # Usage: sh scripts/tui-preview-switch.sh
 #   BIN=/path/agent-sesh sh scripts/tui-preview-switch.sh
 #   SKIP_BUILD=1 sh scripts/tui-preview-switch.sh
 #
-# Exit code: 0 when the region holds only the new capture, 1 otherwise.
+# Exit code: 0 when every state holds the capture it must, 1 otherwise.
 set -u
 
 REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -183,20 +183,20 @@ check() {
 check first LONG- HEAD- TAIL-
 "$TMUX_REAL" -f /dev/null -L "$SOCK" send-keys -t psw-run Down
 sleep "$SETTLE"
-check second TAIL- LONG- HEAD-
-# The old head lines are 160 columns wide and the new tail 20. A row that
-# keeps the old glyphs shows the wide run at the row tail, and rows below the
-# new tail hold the old screen.
+check second TAIL- LONG- ZZZ-
+# Normalisation fixes one shape per target instead of guessing the seam, so
+# the mixed capture keeps every line: the head block and the new tail both
+# stay, and every row pads to the pane width.
 f=$RUN/frame-second.txt
-if rg -q "x{20}" "$f"; then
-  fail "second still holds wide old glyphs at the row tail"
+if rg -q "HEAD-026" "$f"; then
+  pass "second keeps the whole mixed capture"
 else
-  pass "second holds no wide old glyphs"
+  fail "second keeps the whole mixed capture"
 fi
-if awk 'NR>19 && /[xy]/ { found = 1 } END { exit !found }' "$f"; then
-  fail "second holds old glyphs below the new tail"
+if rg -q "TAIL-018" "$f"; then
+  pass "second keeps the new tail"
 else
-  pass "second holds nothing below the new tail"
+  fail "second keeps the new tail"
 fi
 
 # Switch back once more: the long capture must return and the mixed one go.

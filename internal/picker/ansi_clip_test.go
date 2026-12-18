@@ -99,10 +99,10 @@ func TestClipLinesDropsTrailingBlanks(t *testing.T) {
 	}
 }
 
-// TestClipLinesDropsStaleHeadAboveBlankBand covers a capture that lands mid
-// repaint: the old screen keeps its top lines above a long blank band and the
-// new screen holds the tail. The stale head must not survive the clip.
-func TestClipLinesDropsStaleHeadAboveBlankBand(t *testing.T) {
+// TestClipLinesKeepsWholeCaptureAboveBlankBand covers the normalisation
+// contract: clipLines no longer guesses a seam. A capture that lands mid
+// repaint keeps every line, so the head survives the clip.
+func TestClipLinesKeepsWholeCaptureAboveBlankBand(t *testing.T) {
 	var sb strings.Builder
 	for i := 0; i < 26; i++ {
 		fmt.Fprintf(&sb, "OLD-%03d\n", i)
@@ -115,8 +115,8 @@ func TestClipLinesDropsStaleHeadAboveBlankBand(t *testing.T) {
 	}
 	resetRenderMemos()
 	got := clipLines(sb.String(), 80, 47)
-	if strings.Contains(got, "OLD-") {
-		t.Fatalf("stale head survived:\n%s", got)
+	if !strings.Contains(got, "OLD-000") {
+		t.Fatalf("whole capture lost its head:\n%s", got)
 	}
 	if !strings.Contains(got, "NEW-003") {
 		t.Fatalf("new tail missing:\n%s", got)
@@ -129,10 +129,10 @@ func TestClipLinesDropsStaleHeadAboveBlankBand(t *testing.T) {
 	}
 }
 
-// TestClipLinesDropsAdjacentStaleHead covers a mid-repaint capture with no
-// blank band: the old screen sits directly above the new one. A trailing
-// block as long as the band marks the seam anyway.
-func TestClipLinesDropsAdjacentStaleHead(t *testing.T) {
+// TestClipLinesKeepsAdjacentBlocks covers a mid-repaint capture with no
+// blank band: the old screen sits directly above the new one. Both blocks
+// stay, because the seam guess is gone.
+func TestClipLinesKeepsAdjacentBlocks(t *testing.T) {
 	var sb strings.Builder
 	for i := 0; i < 26; i++ {
 		fmt.Fprintf(&sb, "OLD-%03d %s\n", i, strings.Repeat("x", 160))
@@ -142,11 +142,38 @@ func TestClipLinesDropsAdjacentStaleHead(t *testing.T) {
 	}
 	resetRenderMemos()
 	got := clipLines(sb.String(), 137, 47)
-	if strings.Contains(got, "OLD-") {
-		t.Fatalf("stale head survived:\n%s", got)
+	if !strings.Contains(got, "OLD-000") {
+		t.Fatalf("whole capture lost its head:\n%s", got)
 	}
 	if !strings.Contains(got, "NEW-018") {
 		t.Fatalf("new tail missing:\n%s", got)
+	}
+}
+
+// TestNormalizeCaptureOneShape covers the source normalisation: trailing
+// blank rows and trailing whitespace go, every line pads to the fixed width,
+// the block pads to the fixed row count, and the tail rows survive.
+func TestNormalizeCaptureOneShape(t *testing.T) {
+	in := "keep one\nkeep two   \n\n\n"
+	got := normalizeCapture(in, 10, 4)
+	lines := strings.Split(got, "\n")
+	if len(lines) != 4 {
+		t.Fatalf("normalized lines = %d, want 4: %q", len(lines), got)
+	}
+	if lines[0] != "keep one"+strings.Repeat(" ", 2) {
+		t.Fatalf("line 0 = %q, want padded", lines[0])
+	}
+	if lines[1] != "keep two"+strings.Repeat(" ", 2) {
+		t.Fatalf("line 1 = %q, want trimmed and padded", lines[1])
+	}
+	if lines[2] != strings.Repeat(" ", 10) || lines[3] != strings.Repeat(" ", 10) {
+		t.Fatalf("pad rows = %q %q, want blank rows of the fixed width", lines[2], lines[3])
+	}
+	// A capture longer than rows keeps only the tail rows.
+	long := "old\nnew1\nnew2"
+	got = normalizeCapture(long, 4, 2)
+	if got != "new1\nnew2" {
+		t.Fatalf("tail slice = %q", got)
 	}
 }
 
