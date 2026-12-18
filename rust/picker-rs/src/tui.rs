@@ -29,10 +29,11 @@ use crate::port::Profile;
 /// Nerd Font codepoints the Go picker uses in the footer and the gutter.
 const ICON_RENAME: &str = "\u{F0455}";
 const GUTTER: &str = "\u{258C}";
-// One thin bar per row: the thumb rows carry the status hue bold and the
-// track rows stay grey dim, so the hue owns only the rows the thumb owns.
-const RAIL_THUMB: &str = "\u{2502}";
-const RAIL_TRACK: &str = "\u{2502}";
+// One solid block per row: the thumb rows carry the status hue bold and the
+// track rows stay grey dim, so the hue owns only the rows the thumb owns. A
+// block fills the whole cell, so the rail reads as one bar and not as a hair.
+const RAIL_THUMB: &str = "\u{2588}";
+const RAIL_TRACK: &str = "\u{2588}";
 /// Grey the track and the padding rows use. The row status hue must not
 /// bleed onto a rail row the thumb does not own.
 const RAIL_TRACK_HUE: u8 = 8;
@@ -2276,7 +2277,7 @@ mod tests {
         for rows in [&mid, &wide] {
             let rail = rows
                 .iter()
-                .position(|row| row.contains('│'))
+                .position(|row| row.contains('█'))
                 .expect("no scroll rail");
             // The outer frame owns column 0 and the last one, so measure the
             // rail inside the framed body.
@@ -2284,7 +2285,7 @@ mod tests {
             let body: String = chars[1..chars.len() - 1].iter().collect();
             let column = body
                 .chars()
-                .position(|c| c == '│')
+                .position(|c| c == '█')
                 .expect("no rail in body");
             assert_eq!(column, 59, "{}", rows[rail]);
         }

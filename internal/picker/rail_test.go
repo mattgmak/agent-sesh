@@ -33,9 +33,10 @@ func TestScrollRailHueOwnsThumbOnly(t *testing.T) {
 	}
 }
 
-// Both glyphs are the same thin bar, so a track row and a thumb row differ
+// Both glyphs are the same solid block, so a track row and a thumb row differ
 // only in weight and hue. A rail that swapped the glyphs would still read as
-// a bar, so pin them.
+// one bar, so pin them. The block also fills the whole cell: a rail that fell
+// back to a thin bar would read as a hair and fail here.
 func TestScrollRailGlyphs(t *testing.T) {
 	compat.Profile = colorprofile.ANSI256
 	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
@@ -48,6 +49,9 @@ func TestScrollRailGlyphs(t *testing.T) {
 		if got := stripRailStyle(row); got != railTrackGlyph {
 			t.Errorf("rail row %d glyph = %q, want %q", i, got, railTrackGlyph)
 		}
+	}
+	if got := stripRailStyle(rail[0]); got != "█" {
+		t.Errorf("rail glyph = %q, want a solid block that fills the cell", got)
 	}
 }
 

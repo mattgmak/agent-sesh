@@ -159,12 +159,13 @@ type listRenderOpts struct {
 	scrollRail bool
 }
 
-// Rail glyphs: one thin bar per row. The thumb rows carry the status hue
+// Rail glyphs: one solid block per row. The thumb rows carry the status hue
 // bold and the track rows stay grey dim, so the hue owns only the rows the
-// thumb owns.
+// thumb owns. A block fills the whole cell, so the rail reads as one bar and
+// not as a hair.
 const (
-	railTrackGlyph = "│"
-	railThumbGlyph = "│"
+	railTrackGlyph = "█"
+	railThumbGlyph = "█"
 )
 
 // railTrackHue is the grey the track and the padding rows use. The row

@@ -362,8 +362,12 @@ for case_name in $CASES; do
   golden=$GOLDEN/$case_name.txt
   # Rail gate: the rail owns one row per visible list row, so its length is
   # `height - footerLines`. The Go tea runtime drops the top frame row, so the
-  # Go capture reads one row short of the Rust one.
-  rail_rows() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" | grep -c '││'; }
+  # Go capture reads one row short of the Rust one. The rail glyph gate pins
+  # the glyph too, so a skinny rail cannot pass on row count alone.
+  rail_glyph='█'
+  rail_sep='│'
+  rail_rows() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" | grep -c "$rail_glyph$rail_sep"; }
+  rail_glyph_rows() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" | grep -c "$rail_glyph"; }
   case_height=${case_name#*x}
   want_rail=$((case_height - 4))
   rust_rail=$(rail_rows "$RUN/$case_name.rust.idle.txt")
@@ -374,6 +378,15 @@ for case_name in $CASES; do
     FAILED=$((FAILED + 1))
     printf '  FAIL  %s rail rows got=%s want=%s\n' "$case_name" "$rust_rail" "$want_rail"
   fi
+  # Every rail row must carry the solid block. A thin bar or a hairline glyph
+  # drops the count below the row count and fails here.
+  rust_glyph=$(rail_glyph_rows "$RUN/$case_name.rust.idle.txt")
+  if [ "$rust_glyph" = "$want_rail" ]; then
+    pass "$case_name rail glyph ($rust_glyph solid blocks)"
+  else
+    FAILED=$((FAILED + 1))
+    printf '  FAIL  %s rail glyph got=%s want=%s solid blocks\n' "$case_name" "$rust_glyph" "$want_rail"
+  fi
   if [ $((rust_rail - go_rail)) -eq 1 ]; then
     pass "$case_name rail parity"
   else
@@ -382,10 +395,10 @@ for case_name in $CASES; do
   fi
   # Rail column gate: the rail owns one column between the list and the
   # preview. Both binaries must paint the same glyph and the same SGR there.
-  # The column is the first pair of rail glyphs in a row.
+  # The column is the first rail glyph followed by the preview separator.
   rail_col() {
     sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" |
-      awk '{ i = index($0, "││"); if (i) { print i; exit } }'
+      awk -v g="$rail_glyph$rail_sep" '{ i = index($0, g); if (i) { print i; exit } }'
   }
   # Per-row SGR codes of the rail cell, normalized: collect the escape run
   # in front of the rail glyph, split on semicolons and sort, because Go and
