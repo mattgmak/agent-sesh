@@ -10,8 +10,14 @@
 //!   - drop the `crate::` prefixes, because at the crate root they are
 //!     already implicit and `crate::crate::` is a parse error.
 //!
+//! Stripping also breaks `crate::perf::`, which becomes a bare `perf::` that
+//! resolves to nothing, so the copy re-imports the module by name.
+//!
 //! `BENCH_TUI_INL` overrides the source, so `scripts/bench-core.sh` can point
 //! the build at its own copy.
+//!
+//! The bench bin is its own crate root, so it reaches the module through the
+//! picker-rs library rather than through `crate::`.
 
 use std::path::PathBuf;
 
@@ -33,7 +39,8 @@ fn main() {
         .map(|line| line.replace("crate::", ""))
         .collect::<Vec<_>>()
         .join("\n");
-    let _ = std::fs::write(&target, stripped);
+    let inl = format!("use picker_rs::perf;\n{stripped}");
+    let _ = std::fs::write(&target, inl);
 
     println!("cargo:rustc-env=BENCH_TUI_INL={}", target.display());
     println!("cargo:rerun-if-changed={}", source.display());

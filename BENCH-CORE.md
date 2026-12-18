@@ -126,3 +126,49 @@ each run. Rust builds `Span` vectors with one `Modifier::REVERSED`.
 - Outside devenv there is no `cc` on PATH. The script falls back to a
   `/nix/store/*gcc-wrapper*/bin/cc` and exports `CC` plus the triple-specific
   linker variable. Go builds need `CGO_ENABLED=0`.
+# Live picker latency
+
+`BENCH-CORE.md` above times pure functions. `scripts/tui-perf.sh` times the
+running picker, which is where the lag a user feels actually lives.
+
+Both binaries run in one private tmux socket at 200x50 over the 200-row
+`tests/bench/sessions.json` registry. `AGENT_SESH_PERF` names a file each
+binary appends to. The app writes `us<TAB>event<TAB>detail` lines for `key`,
+`view_start`, `view_end`, `draw_start`, `draw_end`, `clear`, `preview_start`
+and `preview_end`. The clock is epoch microseconds, so the driver writes a
+`phase` marker into the same file and the report buckets by phase.
+
+Phases: 40 `Down` keys 120 ms apart, then a query typed one character at a
+time, then 2 s idle. The report prints frame count, mean and max frame cost,
+mean and max keystroke to the first frame that answers it, mean capture cost,
+and the full-screen wipe count.
+
+Knobs: `SKIP_BUILD`, `KEEP`, `NAV`, `QUERY`, `TUI_PERF_RUN`.
+
+## Results on Ramsay x86-64
+
+Go 1.26.10, Rust 1.99.0 release. 40 navigation keys.
+
+| Metric | Go before | Rust before | Rust after |
+| --- | --- | --- | --- |
+| Frames drawn | 73 | 80 | 44 |
+| Mean frame cost | 2.34 ms | 0.68 ms | 0.61 ms |
+| Max frame cost | 4.47 ms | 1.55 ms | 1.34 ms |
+| Keystroke to repaint | 3.41 ms | 0.82 ms | 0.64 ms |
+| Full-screen wipes | 2 | 42 | 0 |
+| Idle frames in 2 s | 7 | 17 | 1 |
+
+Draw cost was never the lag. The signal is the wipe count.
+
+Commit 0a2e2c8 set `Preview.repaint` in `adopt_cached_preview`, so every arrow
+key asked for a `terminal.clear()` plus a full redraw. The picker flashed once
+per keystroke. The wipe now fires only when a finished capture is shorter than
+the one on screen, which is the only case where a lingering glyph shows.
+
+The event loop drew a frame on every `event::poll` timeout, eight screens a
+second while idle. It now draws only when a key, a finished capture, a tick
+that started a capture, or a resize marked the app dirty.
+
+The 120 ms capture figure is cold start. The first three Rust captures cost
+121 ms and the next two cost 3.3 ms and 5.7 ms, against 1.6 to 4.9 ms for Go.
+Steady state is even.

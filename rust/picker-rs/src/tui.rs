@@ -247,6 +247,10 @@ pub struct App {
     pub size: (u16, u16),
     registry_check: Instant,
     preview_check: Instant,
+    /// Set by a key, a finished capture or a tick. The event loop draws only
+    /// on a dirty frame, so an idle picker stops redrawing eight screens a
+    /// second for nothing.
+    dirty: bool,
 }
 
 impl App {
@@ -268,6 +272,7 @@ impl App {
             size: (0, 0),
             registry_check: Instant::now(),
             preview_check: Instant::now(),
+            dirty: true,
         };
         app.reload()?;
         app.schedule_preview(PreviewSchedule::Immediate);
@@ -392,10 +397,13 @@ impl App {
             self.preview.navigate_at = Some(Instant::now() + PREVIEW_NAVIGATE_DEBOUNCE);
         }
         self.preview.loading = false;
-        self.preview.repaint = true;
+        // No wipe here. A switch always starts a capture, and that capture
+        // asks for the wipe when it lands. Wiping on the switch too made the
+        // screen flash once per arrow key.
     }
 
     fn start_preview_fetch(&mut self, target: &str) {
+        crate::perf::perf("preview_start", target);
         self.preview.seq += 1;
         self.preview.pending = target.to_string();
         self.preview.last_fetch = Some(Instant::now());
@@ -477,6 +485,10 @@ impl App {
             return false;
         }
         let key = preview_content_key(&msg.content);
+        crate::perf::perf("preview_end", &msg.target);
+        // Same gate as adopt_cached_preview: only a shorter capture leaves
+        // glyphs behind that the ratatui diff would not overwrite.
+        let shrink = msg.content.len() < self.preview.content.len();
         if msg.error.is_empty()
             && msg.target == self.preview.target
             && key == self.preview.key
@@ -489,7 +501,8 @@ impl App {
         self.preview.key = key;
         self.preview.fetched = Some(Instant::now());
         self.preview.loading = false;
-        self.preview.repaint = true;
+        self.preview.repaint = shrink;
+        self.dirty = true;
         if msg.error.is_empty() {
             store_preview_capture(&msg.target, &msg.content);
         }
@@ -504,13 +517,13 @@ impl App {
 
     /// Live refresh tick. Go `previewLiveTickMsg`: a busy pane keeps printing,
     /// so it gets polled faster than a quiet one.
-    pub fn preview_tick(&mut self) {
+    pub fn preview_tick(&mut self) -> bool {
         if let Some(at) = self.preview.navigate_at {
             if Instant::now() >= at && self.preview.inflight.is_none() {
                 let target = self.preview.pending.clone();
                 if !target.is_empty() {
                     self.start_preview_fetch(&target);
-                    return;
+                    return true;
                 }
             }
         }
@@ -518,7 +531,7 @@ impl App {
             || self.preview.inflight.is_some()
             || !self.split_active()
         {
-            return;
+            return false;
         }
         let busy = self.selected().map_or(false, |s| {
             matches!(
@@ -527,7 +540,7 @@ impl App {
             )
         });
         if !busy {
-            return;
+            return false;
         }
         let stale = self
             .preview
@@ -537,8 +550,10 @@ impl App {
             if let Some(session) = self.selected() {
                 let target = crate::port::str_field(session, "tmux_target");
                 self.start_preview_fetch(&target);
+                return true;
             }
         }
+        false
     }
 
     fn move_cursor(&mut self, delta: isize) {
@@ -1243,6 +1258,11 @@ fn rail_geometry(total: usize, visible: usize, top: usize) -> (usize, usize) {
 /// Port of Go `scrollRail`: one thin bar per row. Thumb rows carry that
 /// row's status hue bold. Track and padding rows stay grey dim, so the hue
 /// owns only the rows the thumb owns.
+///
+/// Every row style sets an intensity bit, bold or dim. The crossterm backend
+/// diffs modifiers between cells and emits `NormalIntensity` on a change, so
+/// a bold neighbour cannot own a track cell. Go composes raw SGR instead and
+/// needs the reset `railCell` writes in front of the style.
 fn scroll_rail(
     row_statuses: &[String],
     total: usize,
@@ -1721,6 +1741,7 @@ pub fn run() -> Result<(), String> {
         return Ok(());
     }
     enable_raw_mode().map_err(|e| e.to_string())?;
+    crate::perf::init();
     let mut terminal =
         Terminal::new(CrosstermBackend::new(std::io::stdout())).map_err(|e| e.to_string())?;
     let result = loop {
@@ -1734,6 +1755,7 @@ pub fn run() -> Result<(), String> {
         }
     };
     let _ = disable_raw_mode();
+    crate::perf::close();
     execute!(std::io::stdout(), crossterm::cursor::Show).ok();
     match result {
         Ok(_) => Ok(()),
@@ -1751,12 +1773,20 @@ fn event_loop(
             if current != size {
                 size = current;
                 app.size = current;
+                app.dirty = true;
                 app.schedule_preview(PreviewSchedule::Normal);
             }
         }
-        terminal
-            .draw(|frame| draw(frame, app))
-            .map_err(|e| e.to_string())?;
+        // An idle picker has nothing to draw. Redrawing anyway burns a full
+        // screen diff eight times a second and flickers under a fast key burst.
+        if app.dirty {
+            app.dirty = false;
+            crate::perf::perf("draw_start", "");
+            terminal
+                .draw(|frame| draw(frame, app))
+                .map_err(|e| e.to_string())?;
+            crate::perf::perf("draw_end", "");
+        }
         if app.quitting {
             let _ = std::io::stdout().flush();
             return Ok(app.attach);
@@ -1772,6 +1802,7 @@ fn event_loop(
         if app.registry_check.elapsed() >= REGISTRY_TICK {
             app.registry_check = Instant::now();
             let _ = app.reload();
+            app.dirty = true;
         }
         // The capture runs on a worker thread. The loop only collects it, so a
         // slow tmux call never stalls a keypress or a redraw.
@@ -1782,6 +1813,7 @@ fn event_loop(
         // terminal keeps the glyphs of the longer preview when it does.
         app.take_preview();
         if app.take_preview_repaint() {
+            crate::perf::perf("clear", "");
             let _ = terminal.clear();
         }
         let tick = if app.preview.pending.is_empty() {
@@ -1791,13 +1823,17 @@ fn event_loop(
         };
         if app.preview_check.elapsed() >= tick {
             app.preview_check = Instant::now();
-            app.preview_tick();
+            if app.preview_tick() {
+                app.dirty = true;
+            }
         }
     }
 }
 
 /// Apply one key. Returns true when the picker is done.
 pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
+    crate::perf::perf("key", &format!("{:?}", key.code));
+    app.dirty = true;
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     match key.code {
@@ -1913,6 +1949,7 @@ mod tests {
             loading: false,
             registry_check: Instant::now(),
             preview_check: Instant::now(),
+            dirty: true,
         }
     }
 
@@ -2204,6 +2241,7 @@ mod tests {
             size: (0, 0),
             loading: false,
             registry_check: Instant::now(),
+            dirty: true,
             preview_check: Instant::now(),
         };
         let up = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
@@ -2262,6 +2300,7 @@ mod tests {
             preview: Preview::default(),
             size: (0, 0),
             loading: false,
+            dirty: true,
             registry_check: Instant::now(),
             preview_check: Instant::now(),
         };
@@ -2345,21 +2384,24 @@ mod tests {
 
     /// A changed capture must raise the full-repaint flag, because the
     /// ratatui diff skips the cells that match the previous frame and a
-    /// terminal keeps the glyphs of the longer preview. An unchanged capture
-    /// must not raise it, or every tick would flash the screen.
+    /// terminal keeps the glyphs of the longer preview. A switch must not
+    /// raise it, or every arrow key flashes the screen.
     #[test]
     fn a_changed_capture_asks_for_a_full_repaint() {
         let _lock = lock_tests();
         let mut app = app_with_sessions();
         assert!(!app.take_preview_repaint(), "a fresh app repaints nothing");
-        // A switch to an unseen target adopts an empty capture. The pane
-        // content changes, so the loop must wipe the screen once.
+        // A switch to an unseen target adopts an empty capture. The capture
+        // that follows asks for the wipe, so the switch itself must not.
         app.preview.pending = "%9".to_string();
         app.preview.target = "%0".to_string();
         app.size = (120, 30);
         app.reconcile();
         app.schedule_preview(PreviewSchedule::Navigate);
-        assert!(app.take_preview_repaint(), "a switch must repaint");
+        assert!(
+            !app.take_preview_repaint(),
+            "a switch must not wipe the screen"
+        );
         assert!(
             !app.take_preview_repaint(),
             "the flag must clear once the loop consumed it"
@@ -2833,6 +2875,7 @@ mod schedule {
             profile: crate::port::detect_color_profile(),
             preview: Preview::default(),
             loading: false,
+            dirty: true,
             size: (200, 50),
             registry_check: Instant::now(),
             preview_check: Instant::now(),
@@ -3244,6 +3287,16 @@ mod rail_tests {
         }
         assert_eq!(rail[3].1.fg, Some(Color::Indexed(2)));
         assert_eq!(rail[4].1.fg, Some(Color::Indexed(2)));
+    }
+
+    /// The rail cell must close any style the truncation left open, or the
+    /// entry style owns the cells after it. Go `ensureResetSuffix` pins this.
+    #[test]
+    fn truncate_ansi_closes_an_open_style() {
+        let open = "\x1b[35mxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+        assert!(crate::port::truncate_ansi(open, 5).ends_with("\x1b[0m"));
+        assert!(crate::port::truncate_ansi(open, 999).ends_with("\x1b[0m"));
+        assert_eq!(crate::port::truncate_ansi("plain", 999), "plain");
     }
 
     /// The thumb span tracks the list length, and the start walks the track

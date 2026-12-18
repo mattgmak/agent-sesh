@@ -160,6 +160,8 @@ type model struct {
 
 func Run() error {
 	initTerminalColors()
+	perfInit()
+	defer perfClose()
 
 	if _, err := initProfile(); err != nil {
 		return fmt.Errorf("init profile: %w", err)
@@ -516,6 +518,7 @@ func (m *model) adoptCachedPreview(id, target string) {
 }
 
 func (m *model) startPreviewFetch(id, target string) tea.Cmd {
+	perf("preview_start", target)
 	m.previewSeq++
 	m.previewPending = target
 	m.previewLastFetch = time.Now()
@@ -642,8 +645,12 @@ func (m model) syncInputWidth() {
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if key, ok := msg.(tea.KeyPressMsg); ok {
+		perf("key", key.String())
+	}
 	switch msg := msg.(type) {
 	case previewLoadedMsg:
+		perf("preview_end", msg.target)
 		// Clear the pending slot for the captured pane even when the capture
 		// is stale, else a dropped capture blocks every later one.
 		if msg.target != "" && msg.target == m.previewPending {
@@ -671,6 +678,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.previewKey = key
 		// Without alt screen the renderer patches only changed cells, so the
 		// previous digits stay on screen beside the new ones. Force a full repaint.
+		perf("clear")
 		return m, func() tea.Msg { return tea.ClearScreen() }
 
 	case previewRefreshMsg:
@@ -998,6 +1006,8 @@ func (m model) contentWidth() int {
 
 func (m model) View() tea.View {
 	defer profileStart("View")()
+	perf("view_start")
+	defer func() { perf("view_end") }()
 	if m.quitting && m.attach {
 		return tea.NewView("")
 	}

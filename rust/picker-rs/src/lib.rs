@@ -8,6 +8,7 @@ use std::ffi::{CString, c_char};
 use serde_json::{Value, json};
 
 pub mod fuzzy;
+pub mod perf;
 pub mod port;
 pub mod tui;
 pub mod width;
