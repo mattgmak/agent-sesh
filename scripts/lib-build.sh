@@ -49,7 +49,7 @@ build_rust() {
 # run leaks its toy server. Kill toy servers older than an hour at start.
 sweep_toy_servers() {
   ps -eo pid,etimes,args 2>/dev/null |
-    awk '/tmux/ && /tui-golden\.sock|smoke-pick\.sock|preview-stable\.sock|shot-toy|fresh1/ && $2 > 3600 { print $1 }' |
+    awk '/tmux/ && /tui-golden\.sock|smoke-pick\.sock|preview-stable\.sock|preview-switch\.sock|shot-toy|fresh1/ && $2 > 3600 { print $1 }' |
     while read -r p; do
       kill "$p" 2>/dev/null || :
     done

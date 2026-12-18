@@ -1,6 +1,7 @@
 package picker
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -95,6 +96,36 @@ func TestClipLinesDropsTrailingBlanks(t *testing.T) {
 	resetRenderMemos()
 	if got := clipLines("one\ntwo\n\n\n", 80, 5); got != "one\ntwo" {
 		t.Fatalf("clipLines() = %q, want %q", got, "one\ntwo")
+	}
+}
+
+// TestClipLinesDropsStaleHeadAboveBlankBand covers a capture that lands mid
+// repaint: the old screen keeps its top lines above a long blank band and the
+// new screen holds the tail. The stale head must not survive the clip.
+func TestClipLinesDropsStaleHeadAboveBlankBand(t *testing.T) {
+	var sb strings.Builder
+	for i := 0; i < 26; i++ {
+		fmt.Fprintf(&sb, "OLD-%03d\n", i)
+	}
+	for i := 0; i < 17; i++ {
+		sb.WriteString("\n")
+	}
+	for i := 1; i <= 3; i++ {
+		fmt.Fprintf(&sb, "NEW-%03d\n", i)
+	}
+	resetRenderMemos()
+	got := clipLines(sb.String(), 80, 47)
+	if strings.Contains(got, "OLD-") {
+		t.Fatalf("stale head survived:\n%s", got)
+	}
+	if !strings.Contains(got, "NEW-003") {
+		t.Fatalf("new tail missing:\n%s", got)
+	}
+	// A capture without a long blank band keeps every line.
+	resetRenderMemos()
+	got = clipLines("one\n\n\ntwo\nthree\nfour", 80, 6)
+	if got != "one\n\n\ntwo\nthree\nfour" {
+		t.Fatalf("short capture clipped: %q", got)
 	}
 }
 

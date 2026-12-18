@@ -1632,12 +1632,41 @@ fn preview_tail(
     while all.len() > 1 && all.last().map_or(false, |l| l.trim().is_empty()) {
         all.pop();
     }
+    // A capture that lands mid repaint holds the old screen above the new one.
+    // A long blank band separates the two blocks. Drop the block above the
+    // last long band, so the stale head cannot survive above the new tail.
+    if let Some(cut) = stale_head_cut(&all, rows) {
+        all.drain(..cut);
+    }
+    while all.len() > 1 && all.first().map_or(false, |l| l.trim().is_empty()) {
+        all.remove(0);
+    }
     let start = all.len().saturating_sub(rows);
     let body: Vec<String> = all[start..]
         .iter()
         .map(|l| crate::port::truncate_ansi(l, width.try_into().unwrap_or(1)))
         .collect();
     (body, faint)
+}
+
+/// Index where the stale head ends. A blank band of `band` rows or more that
+/// sits above the trailing text block marks the seam between the old screen
+/// and the new one. A capture without such a band keeps every line.
+fn stale_head_cut(all: &[String], rows: usize) -> Option<usize> {
+    let band = (rows / 4).max(6);
+    let mut end = all.len();
+    while end > 0 && !all[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && all[start - 1].trim().is_empty() {
+        start -= 1;
+    }
+    if start > 0 && end - start >= band {
+        Some(end)
+    } else {
+        None
+    }
 }
 /// ratatui `Widget` that writes one pre-styled string into a 1-column buffer.
 struct GutterCell {
@@ -3117,6 +3146,28 @@ mod schedule {
             "the recovery schedules a fetch"
         );
         pump(&mut app, 4000);
+    }
+
+    /// A capture that lands mid repaint holds the old screen above the new one.
+    /// The preview must drop the stale head above the blank band.
+    #[test]
+    fn a_mixed_capture_shows_only_the_new_tail() {
+        let _g = lock_tests();
+        let mut app = app_with(&["%p21"]);
+        let mut content = String::new();
+        for i in 0..26 {
+            content.push_str(&format!("OLD-{i:03}\n"));
+        }
+        for _ in 0..17 {
+            content.push('\n');
+        }
+        for i in 1..=3 {
+            content.push_str(&format!("NEW-{i:03}\n"));
+        }
+        app.preview.content = content;
+        let (body, _) = preview_body(&app, 40, 47);
+        assert!(body.iter().all(|l| !l.contains("OLD-")), "{body:?}");
+        assert!(body.iter().any(|l| l.contains("NEW-003")), "{body:?}");
     }
 
     /// A stale capture must not freeze the loading placeholder.

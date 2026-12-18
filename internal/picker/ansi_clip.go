@@ -152,6 +152,19 @@ func clipLinesUncached(text string, width, rows int) string {
 	for len(lines) > 1 && strings.TrimSpace(lines[len(lines)-1]) == "" {
 		lines = lines[:len(lines)-1]
 	}
+	// A capture that lands mid repaint holds the old screen above the new one.
+	// A long blank band separates the two blocks. Drop the block above the
+	// last long band, so the stale head cannot survive above the new tail.
+	band := rows / 4
+	if band < 6 {
+		band = 6
+	}
+	if cut, ok := staleHeadCut(lines, band); ok {
+		lines = lines[cut:]
+	}
+	for len(lines) > 1 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
 	if len(lines) > rows {
 		// Keep the tail (bottom) of the capture so the preview shows the
 		// agent TUI's full interface — status bar, tool output, input —
@@ -163,4 +176,22 @@ func clipLinesUncached(text string, width, rows int) string {
 		lines[i] = clipLine(line, width)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// staleHeadCut returns the index where the stale head ends. A blank band of
+// band rows or more above the trailing text block marks the seam between the
+// old screen and the new one. A capture without such a band keeps every line.
+func staleHeadCut(lines []string, band int) (int, bool) {
+	end := len(lines)
+	for end > 0 && strings.TrimSpace(lines[end-1]) != "" {
+		end--
+	}
+	start := end
+	for start > 0 && strings.TrimSpace(lines[start-1]) == "" {
+		start--
+	}
+	if start > 0 && end-start >= band {
+		return end, true
+	}
+	return 0, false
 }

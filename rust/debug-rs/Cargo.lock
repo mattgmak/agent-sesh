@@ -9,6 +9,7 @@ dependencies = [
  "fs2",
  "serde",
  "serde_json",
+ "tmux-rs",
 ]
 
 [[package]]
@@ -139,6 +140,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tmux-rs"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
