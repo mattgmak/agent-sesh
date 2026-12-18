@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/compat"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/mattgmak/agent-sesh/internal/registry"
@@ -132,4 +133,41 @@ func stripRailStyle(row string) string {
 		out.WriteByte(c)
 	}
 	return out.String()
+}
+
+// The entry text fills the list line, so the rail cell follows it with no
+// space between. A rail style that opens without a reset inherits the bold or
+// faint of that text, and the hue leak lands on a track row. Pin the reset.
+func TestRailCellResetsBeforeItWrites(t *testing.T) {
+	compat.Profile = colorprofile.ANSI256
+	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
+	for _, thumb := range []bool{true, false} {
+		cell := railCell(registry.StatusWorking, thumb)
+		if !strings.HasPrefix(cell, "\x1b[0m") {
+			t.Errorf("railCell(thumb=%t) = %q, want a leading reset", thumb, cell)
+		}
+		if !strings.HasSuffix(cell, "\x1b[0m") && !strings.HasSuffix(cell, "\x1b[m") {
+			t.Errorf("railCell(thumb=%t) = %q, want a trailing reset", thumb, cell)
+		}
+		want := "1;38;5;2"
+		if !thumb {
+			want = "2;38;5;8"
+		}
+		if !strings.Contains(cell, want) {
+			t.Errorf("railCell(thumb=%t) = %q, want %q", thumb, cell, want)
+		}
+	}
+}
+
+// A rail cell appended straight after a bold entry cell must not read as bold.
+// The reset in front of the style is what stops it.
+func TestRailCellDoesNotOwnNeighbourCells(t *testing.T) {
+	compat.Profile = colorprofile.ANSI256
+	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
+	bold := lipgloss.NewStyle().Bold(true).Render("entry")
+	line := bold + "  " + railCell(registry.StatusWorking, false)
+	head := line[:strings.Index(line, "\x1b[2;38;5;8")]
+	if !strings.HasSuffix(head, "\x1b[0m") {
+		t.Errorf("rail cell head = %q, want the entry reset before it", head)
+	}
 }

@@ -52,6 +52,23 @@ func railRowStyle(status registry.Status, thumb bool) lipgloss.Style {
 	return lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(railTrackHue)).Faint(true)
 }
 
+// railReset clears every SGR attribute. The entry text sits directly in front
+// of the rail cell and often fills the whole line, so the rail cell would
+// inherit the entry's bold or faint. A bold or faint the rail row does not ask
+// for is the hue leak: the block reads heavy on a track row.
+const railReset = "\x1b[0m"
+
+// railCell paints one scroll-rail cell. The reset in front stops the entry
+// attributes from bleeding in, and the reset lipgloss appends stops the rail
+// style from bleeding out into the preview separator.
+func railCell(status registry.Status, thumb bool) string {
+	glyph := railTrackGlyph
+	if thumb {
+		glyph = railThumbGlyph
+	}
+	return railReset + railRowStyle(status, thumb).Render(glyph)
+}
+
 // railHue maps a status to the rail thumb hue. Same table as
 // statusLabelStyles, minus the intensity.
 func railHue(status registry.Status) color.Color {

@@ -663,9 +663,18 @@ pub(crate) fn truncate_ansi(line: &str, width: i64) -> String {
         return String::new();
     }
     if (line.len() as i64) <= width {
-        return line.to_string();
+        return ensure_ansi_reset(line.to_string());
     }
-    ansi_truncate(line, width as usize)
+    ensure_ansi_reset(ansi_truncate(line, width as usize))
+}
+
+/// Port of Go `ensureResetSuffix`: close a style the cut left open. A line
+/// that holds no escape owns no style, so it stays as it is.
+fn ensure_ansi_reset(line: String) -> String {
+    if !line.contains('\x1b') || line.ends_with("\x1b[0m") || line.ends_with("\x1b[m") {
+        return line;
+    }
+    line + "\x1b[0m"
 }
 
 /// Port of `ansi.Truncate(line, width, "")`: keep SGR sequences, cut visible cells at

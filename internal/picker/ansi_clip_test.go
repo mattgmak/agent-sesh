@@ -189,12 +189,14 @@ func legacyPlainPreview() string {
 	return b.String()
 }
 
+// truncateANSI must match the legacy cut, plus the reset that closes a style
+// the cut opened.
 func TestTruncateANSIMatchesLegacy(t *testing.T) {
 	for _, tc := range clipCases() {
 		for _, line := range strings.Split(tc.text, "\n") {
 			for _, width := range []int{1, 5, tc.width, tc.width * 2} {
 				got := truncateANSI(line, width)
-				want := legacyTruncateANSI(line, width)
+				want := ensureResetSuffix(legacyTruncateANSI(line, width))
 				if got != want {
 					t.Fatalf("truncateANSI(%q, %d) = %q, want %q", line, width, got, want)
 				}

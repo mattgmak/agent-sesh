@@ -225,9 +225,9 @@ func scrollRail(rowStatuses []registry.Status, total, visible, top, padTop int) 
 			on = idx >= 0 && idx < thumb
 		}
 		if on {
-			rail[i] = railRowStyle(status, true).Render(railThumbGlyph)
+			rail[i] = railCell(status, true)
 		} else {
-			rail[i] = railRowStyle(status, false).Render(railTrackGlyph)
+			rail[i] = railCell(status, false)
 		}
 	}
 	return rail
@@ -267,6 +267,10 @@ func renderOuterFrame(content string, width int) string {
 			runes = runes[:len(runes)-1]
 			line = string(runes)
 		}
+		// The rune trim above cuts the tail, and the tail carries the reset a
+		// rail or entry style closed with. Re-add it, or that style owns the
+		// frame border cells that follow.
+		line = ensureResetSuffix(line)
 		pad := inner - StringWidth(line)
 		if pad < 0 {
 			pad = 0

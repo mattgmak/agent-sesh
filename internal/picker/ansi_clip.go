@@ -9,6 +9,8 @@ import (
 )
 
 // truncateANSI shortens visible width without stripping embedded SGR sequences.
+// It closes any style the cut opened, so a truncated line does not own the
+// cells after it.
 func truncateANSI(line string, width int) string {
 	if width < 1 {
 		return ""
@@ -16,9 +18,9 @@ func truncateANSI(line string, width int) string {
 	// Cell width never exceeds byte length, so a line that fits in bytes needs
 	// no width scan at all.
 	if len(line) <= width {
-		return line
+		return ensureResetSuffix(line)
 	}
-	return ansi.Truncate(line, width, "")
+	return ensureResetSuffix(ansi.Truncate(line, width, ""))
 }
 
 // clipLine clips one line with a single width scan. ansi.Truncate returns the
@@ -33,12 +35,18 @@ func clipLine(line string, width int) string {
 	return ensureResetSuffix(line)
 }
 
-// ensureResetSuffix keeps capture-pane colors from bleeding into chrome.
+// ensureResetSuffix keeps capture-pane colors from bleeding into chrome. It
+// appends the reset whenever the line opened a style, because a line that
+// holds no escape at all owns no style either. lipgloss closes with the
+// short form, so both spellings count as closed.
 func ensureResetSuffix(line string) string {
-	if strings.Contains(line, "\x1b") && !strings.HasSuffix(line, "\x1b[0m") {
-		return line + "\x1b[0m"
+	if !strings.Contains(line, "\x1b") {
+		return line
 	}
-	return line
+	if strings.HasSuffix(line, "\x1b[0m") || strings.HasSuffix(line, "\x1b[m") {
+		return line
+	}
+	return line + "\x1b[0m"
 }
 
 // memoSlots bounds every memo to two revisions, so at most one stale capture
