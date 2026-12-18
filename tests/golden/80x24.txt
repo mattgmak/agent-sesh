@@ -1,24 +1,24 @@
 ╭───────────────────────────────── agent-sesh ───────────────
-│▌ 󰧑   golden-alpha 󰆍 gold 󰯌 1.1 󰚩 pi          ││pane-a-line
-│▌ 󰧑 deepseek-v4.1-flash-staging                ││pane-a-line
-│▌ 󰘬 golden-alpha-branch j                      ││pane-a-line
-│▌ 󰉖 …/drpom/mono/mono.golden-alpha             ││pane-a-line
-│▌ 󰍪 golden alpha prompt text j                 ││pane-a-line
+│▌ 󰍪 /home/agent/NixConfig/vendor/mattgmak/age… ││pane-a-line
 │                                               ││pane-a-line
-│▌ 󰒓   golden-zeta 󰆍 gold 󰯌 6.6 󰚩 pi 󰧑 sonnet  ││pane-a-line
-│▌ 󰘬 golden/zeta                                ││pane-a-line
-│▌ 󰉖 …/drpom/mono/mono.golden-zeta              ││pane-a-line
-│▌ 󰍪 golden zeta prompt                         ││pane-a-line
+│▌ 󰘥  󰆍 golddef 󰯌 8.1 󰚩 pi                      ││pane-a-line
+│▌ 󰉖 …/vendor/mattgmak/agent-sesh.fuzzy-highli… ││pane-a-line
+│▌ 󰍪 /home/agent/NixConfig/vendor/mattgmak/age… ││pane-a-line
 │                                               ││pane-a-line
-│▌ 󰒪   golden-eta 󰆍 gold 󰯌 7.7 󰚩 pi 󰧑 opus     ││pane-a-line
-│▌ 󰘬 golden/eta 󰉖 …/drpom/mono/mono.golden-eta  ││pane-a-line
-│▌ 󰍪 golden eta prompt                          ││pane-a-line
+│▌ 󰘥   golden-epsilon 󰆍 gold 󰯌 5.5 󰚩 pi 󰧑 opus ││pane-a-line
+│▌ 󰘬 golden/epsilon                             ││pane-a-line
+│▌ 󰉖 …/drpom/mono/mono.golden-epsilon           ││pane-a-line
+│▌ 󰍪 golden epsilon prompt                      ││pane-a-line
 │                                               ││pane-a-line
-│▌ 󰣖   golden-theta 󰆍 gold 󰯌 8.8 󰚩 pi 󰧑 sonnet ││pane-a-line
-│▌ 󰘬 golden/theta                               ││pane-a-line
-│▌ 󰉖 …/drpom/mono/mono.golden-theta             ││pane-a-line
-│▌ 󰍪 golden theta prompt                        ││pane-a-line
+│▌ 󰍷   golden-gamma 󰆍 gold 󰯌 3.3 󰚩 pi 󰧑 sonnet ││pane-a-line
+│▌ 󰘬 golden/gamma                               ││pane-a-line
+│▌ 󰉖 …/drpom/mono/mono.golden-gamma             ││pane-a-line
+│▌ 󰍪 golden gamma prompt                        ││pane-a-line
 │                                               ││pane-a-line
-│▌ 󰒲   golden-beta 󰆍 gold 󰯌 2.2 󰚩 pi 󰧑 opus    ││pane-a-line
+│▌    golden-delta 󰆍 gold 󰯌 4.4 󰚩 pi 󰧑 sonnet ││pane-a-line
+│▌ 󰘬 golden/delta                               ││pane-a-line
+│▌ 󰉖 …/drpom/mono/mono.golden-delta             ││pane-a-line
+│▌ 󰍪 golden delta prompt                        ││pane-a-line
+│                                                │pane-a-line
 │  >                                             │pane-a-line
 ╰────────────────────────────────────────────────────────────

@@ -1114,11 +1114,106 @@ fn go_quote(s: &str) -> String {
     out
 }
 
-/// Load, sanitize, persist and sort the registry. The TUI reloads with this.
+/// Load, sanitize, merge, sort and enrich the registry. The TUI reloads with this.
 pub(crate) fn load_sessions() -> Result<Value, String> {
     let path = registry_rs::port::default_path()?;
     let sessions = registry_rs::port::load(path.clone())?;
-    Ok(sanitize_and_persist(&path, sessions))
+    let sessions = sanitize_and_persist(&path, sessions);
+    let sessions = merge_discovered_sessions(sessions);
+    let sessions = sort_sessions_value(sessions);
+    Ok(enrich_all_from_snapshot(
+        sessions.as_array().unwrap_or(&Vec::new()),
+    ))
+}
+
+/// Port of `mergeDiscoveredSessions` (`internal/picker/discover.go:19`): append
+/// every pi pane the snapshot knows about that no registered session claims.
+fn merge_discovered_sessions(sessions: Value) -> Value {
+    if std::env::var("AGENT_SESH_DISABLE_DISCOVER").as_deref() == Ok("1") {
+        return sessions;
+    }
+    let Some(registered) = sessions.as_array() else {
+        return sessions;
+    };
+    let Ok(panes) = tmux_rs::port::pi_panes() else {
+        return sessions;
+    };
+    if panes.is_empty() {
+        return sessions;
+    }
+    let known: std::collections::HashSet<String> = registered
+        .iter()
+        .map(|s| str_field(s, "tmux_target").trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let mut out = registered.clone();
+    for info in panes {
+        let target = str_field(&info, "Target").trim().to_string();
+        if target.is_empty() || known.contains(&target) {
+            continue;
+        }
+        let agent = str_field(&info, "Agent");
+        let agent = if agent.trim().is_empty() {
+            "pi".to_string()
+        } else {
+            agent
+        };
+        let path = str_field(&info, "CurrentPath");
+        let title = if path.is_empty() {
+            format!("{agent} session")
+        } else {
+            path.clone()
+        };
+        out.push(json!({
+            "id": format!("discovered:{}", target.trim_start_matches('%')),
+            "tmux_target": target,
+            "tmux_session": str_field(&info, "SessionName"),
+            "tmux_window": str_field(&info, "WindowIndex"),
+            "tmux_pane": str_field(&info, "PaneIndex"),
+            "cwd": path,
+            "title": title,
+            "agent": agent,
+            "status": "unknown",
+        }));
+    }
+    Value::Array(out)
+}
+
+/// Port of `needsEnrich` (`internal/picker/sessions.go:93`).
+fn needs_enrich(session: &Value) -> bool {
+    str_field(session, "tmux_session").trim().is_empty()
+        || str_field(session, "tmux_window").trim().is_empty()
+        || str_field(session, "tmux_pane").trim().is_empty()
+        || str_field(session, "cwd").trim().is_empty()
+}
+
+/// Port of `enrichAllFromSnapshot` (`internal/picker/sessions.go:127`): fill the
+/// empty tmux and cwd fields of a row from its pane.
+fn enrich_all_from_snapshot(sessions: &[Value]) -> Value {
+    let mut out = sessions.to_vec();
+    for session in out.iter_mut() {
+        if !needs_enrich(session) {
+            continue;
+        }
+        let target = str_field(session, "tmux_target");
+        let Ok(info) = tmux_rs::port::pane_info_for(target) else {
+            continue;
+        };
+        fill_if_empty(session, "tmux_session", &str_field(&info, "SessionName"));
+        fill_if_empty(session, "tmux_window", &str_field(&info, "WindowIndex"));
+        fill_if_empty(session, "tmux_pane", &str_field(&info, "PaneIndex"));
+        fill_if_empty(session, "cwd", &str_field(&info, "CurrentPath"));
+    }
+    Value::Array(out)
+}
+
+fn fill_if_empty(session: &mut Value, key: &str, value: &str) {
+    if value.is_empty() {
+        return;
+    }
+    if str_field(session, key).trim().is_empty() {
+        session[key] = json!(value);
+    }
 }
 
 /// Display status of one session, `""` when the registry cannot say.

@@ -941,6 +941,18 @@ pub fn list_pane_i_ds() -> Result<Vec<String>, String> {
     Ok(lines)
 }
 
+/// Port of `(*Snapshot).PiPanes` (`internal/tmux/snapshot.go:375`): every pane
+/// that runs a pi agent and is not a subagent.
+pub fn pi_panes() -> Result<Vec<Value>, String> {
+    let snap = get_snapshot(false)?;
+    Ok(snap
+        .panes
+        .values()
+        .filter(|info| info.has_pi_agent && !info.is_subagent)
+        .map(pane_info_to_value)
+        .collect())
+}
+
 /// Port of `InvalidateSnapshot` (`internal/tmux/snapshot.go:58`).
 pub fn invalidate_snapshot() -> Result<(), String> {
     *lock(snapshot_slot())? = None;

@@ -1134,12 +1134,20 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
             row_statuses.push("idle".to_string());
         }
     }
+    // Go flips rowStatuses after the bottom-up loop so the rail reads the
+    // statuses in forward row order. Port the flip, or the rail hue lands on
+    // the mirrored row.
+    row_statuses.reverse();
     row_starts.clear();
     for (start, len) in &entry_rows {
         row_starts.push(*start);
         row_starts.push(start + len);
     }
     row_starts.reverse();
+    // `entry_rows` keeps the bottom-up order the loop built it in. The cursor
+    // lookup below indexes it forward, so flip it here, after the row_starts
+    // pass that depends on the bottom-up order.
+    entry_rows.reverse();
 
     if all_rows.is_empty() {
         let mut rows: Vec<Line<'static>> = empty_lines(
@@ -1193,6 +1201,28 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
     window
 }
 
+/// Port of Go `railGeometry`: the thumb length and the track offset the
+/// scroll rail reads from.
+fn rail_geometry(total: usize, visible: usize, top: usize) -> (usize, usize) {
+    if visible < 1 {
+        return (0, 0);
+    }
+    if total <= visible {
+        return (visible, 0);
+    }
+    if visible <= 1 {
+        return (1, 0);
+    }
+    let t = ((visible * visible) / total.max(1)).clamp(1, visible);
+    let track = visible - t;
+    if track > 0 {
+        let s = (top * track / total.saturating_sub(visible).max(1)).min(track);
+        (t, s)
+    } else {
+        (t, 0)
+    }
+}
+
 /// Port of Go `scrollRail`: one thin bar per row. Thumb rows carry that
 /// row's status hue bold. Track and padding rows stay grey dim, so the hue
 /// owns only the rows the thumb owns.
@@ -1208,21 +1238,13 @@ fn scroll_rail(
         return Vec::new();
     }
     let _ = profile;
-    let (thumb, start) = if total <= visible {
+    let (mut thumb, mut start) = rail_geometry(total, visible, top);
+    if total <= visible {
+        // The whole list fits: the thumb covers the real rows only, so the
         // padding rows above the list stay a plain gray track.
-        (visible.saturating_sub(pad_top), pad_top)
-    } else if visible <= 1 {
-        (1, 0usize)
-    } else {
-        let t = ((visible * visible) / total.max(1)).clamp(1, visible);
-        let track = visible - t;
-        let s = if track > 0 {
-            (top * track / total.saturating_sub(visible).max(1)).min(track)
-        } else {
-            0
-        };
-        (t, s)
-    };
+        thumb = visible.saturating_sub(pad_top);
+        start = pad_top;
+    }
     (0..visible)
         .map(|i| {
             let row = top + i;
@@ -1296,14 +1318,20 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         area
     };
-    // The footer owns the last inner row; the list fills the rest and stays
-    // bottom-anchored, so the filter line sits under the last row.
-    let visible = (inner.height as usize).saturating_sub(1).max(1);
+    // The footer owns a row under the list and Go reserves `footerLines` rows
+    // for that chrome plus the two blank rows above it. Mirror `visibleCount`
+    // so both pickers size the rail from one number.
+    let visible = (inner.height as usize).saturating_sub(2).max(1);
     let cols = preview_cols(width);
     let split = split_active(width, height as u16, app.sessions.len()) && cols > 0;
     let list_width = if split { content_width(width) } else { width };
 
     let mut rows = list_frame_rows(app, visible, list_width);
+    // Go reserves `footerLines` rows under the list and keeps the footer on
+    // the last inner row, so pad the gap instead of closing it up.
+    while rows.len() + 1 < inner.height as usize {
+        rows.push(Line::from(""));
+    }
     rows.push(footer_line(app));
     if split {
         for row in &mut rows {
@@ -1724,9 +1752,11 @@ fn event_loop(
         }
         // The capture runs on a worker thread. The loop only collects it, so a
         // slow tmux call never stalls a keypress or a redraw.
-        if app.take_preview() {
-            let _ = terminal.clear();
-        }
+        // A finished capture rewrites the preview rows only. Clearing the
+        // terminal here drops the previous buffer, so the next flush repaints
+        // every cell and the list and the rail flash. Leave the buffer alone
+        // and let the ratatui diff carry the preview change.
+        app.take_preview();
         let tick = if app.preview.pending.is_empty() {
             PREVIEW_IDLE_TICK
         } else {
@@ -2255,6 +2285,48 @@ mod tests {
                 .expect("no rail in body");
             assert_eq!(column, 59, "{}", rows[rail]);
         }
+    }
+
+    /// A preview refresh must repaint only the preview rows. The event loop
+    /// used to call `Terminal::clear()` on every capture, which dropped the
+    /// previous buffer and flushed every cell, so the list and the rail
+    /// flashed with the preview.
+    #[test]
+    fn a_preview_refresh_repaints_only_the_preview_rows() {
+        let mut app = app_with_sessions();
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let before = rows_of(&terminal, 120, 30);
+        app.preview.content = " refreshed capture ".to_string();
+        app.preview.key = 1;
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let after = rows_of(&terminal, 120, 30);
+        assert_ne!(before, after, "the preview must change");
+        // Column 61 is the rail and column 62 the preview separator, so the
+        // list and the rail end at 61.
+        for (i, (b, a)) in before.iter().zip(&after).enumerate() {
+            if i == 0 || i + 1 == before.len() {
+                continue;
+            }
+            assert_eq!(
+                b.chars().take(61).collect::<String>(),
+                a.chars().take(61).collect::<String>(),
+                "row {i} outside the preview changed"
+            );
+        }
+    }
+
+    fn rows_of(terminal: &Terminal<TestBackend>, width: u16, height: u16) -> Vec<String> {
+        let buf = terminal.backend().buffer().clone();
+        (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect()
     }
 
     /// A `Write` sink the crossterm backend can keep: `CrosstermBackend`
@@ -2992,5 +3064,50 @@ mod rail_tests {
         assert!(format!("{:?}", rail[2].1).contains("bold()"));
         assert_eq!(rail[3].1.fg, Some(Color::Indexed(1)));
         assert!(format!("{:?}", rail[3].1).contains("bold()"));
+    }
+
+    /// Track and thumb share one glyph, so a rail that swapped them would
+    /// still read as a bar. Pin both.
+    #[test]
+    fn scroll_rail_glyphs_match_go() {
+        let statuses = vec!["working".to_string(), "idle".to_string()];
+        let rail = scroll_rail(&statuses, 6, 4, 0, 0, Profile::TrueColor);
+        assert_eq!(rail.len(), 4);
+        for (i, row) in rail.iter().enumerate() {
+            assert_eq!(row.0, RAIL_TRACK, "rail row {i} glyph");
+        }
+        let (thumb, _) = rail_geometry(6, 4, 0);
+        for i in 0..thumb {
+            assert_eq!(rail[i].0, RAIL_THUMB, "thumb row {i} glyph");
+        }
+    }
+
+    /// Padding rows above a short list own no row, so they stay a plain grey
+    /// track and never take a status hue.
+    #[test]
+    fn scroll_rail_pad_rows_stay_track() {
+        let statuses = vec!["working".to_string(), "working".to_string()];
+        let rail = scroll_rail(&statuses, 2, 5, 0, 3, Profile::TrueColor);
+        assert_eq!(rail.len(), 5);
+        for i in 0..3 {
+            assert_eq!(
+                rail[i].1.fg,
+                Some(Color::Indexed(RAIL_TRACK_HUE)),
+                "pad {i}"
+            );
+            assert!(format!("{:?}", rail[i].1).contains("dim()"), "pad {i}");
+        }
+        assert_eq!(rail[3].1.fg, Some(Color::Indexed(2)));
+        assert_eq!(rail[4].1.fg, Some(Color::Indexed(2)));
+    }
+
+    /// The thumb span tracks the list length, and the start walks the track
+    /// with the cursor. Go `railGeometry` pins these numbers.
+    #[test]
+    fn rail_geometry_thumb_span() {
+        assert_eq!(rail_geometry(100, 20, 0), (4, 0));
+        assert_eq!(rail_geometry(100, 20, 80), (4, 16));
+        assert_eq!(rail_geometry(4, 20, 0), (20, 0));
+        assert_eq!(rail_geometry(50, 1, 0), (1, 0));
     }
 }

@@ -32,3 +32,100 @@ func TestScrollRailHueOwnsThumbOnly(t *testing.T) {
 		t.Errorf("thumb row 3 = %q, want bold halted hue", rail[3])
 	}
 }
+
+// Both glyphs are the same thin bar, so a track row and a thumb row differ
+// only in weight and hue. A rail that swapped the glyphs would still read as
+// a bar, so pin them.
+func TestScrollRailGlyphs(t *testing.T) {
+	compat.Profile = colorprofile.ANSI256
+	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
+	statuses := []registry.Status{registry.StatusWorking, registry.StatusIdle}
+	rail := scrollRail(statuses, 6, 4, 0, 0)
+	if len(rail) != 4 {
+		t.Fatalf("rail rows = %d, want 4", len(rail))
+	}
+	for i, row := range rail {
+		if got := stripRailStyle(row); got != railTrackGlyph {
+			t.Errorf("rail row %d glyph = %q, want %q", i, got, railTrackGlyph)
+		}
+	}
+}
+
+// The thumb row must carry the same glyph, only styled.
+func TestScrollRailThumbGlyph(t *testing.T) {
+	compat.Profile = colorprofile.ANSI256
+	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
+	statuses := []registry.Status{registry.StatusWorking, registry.StatusIdle}
+	rail := scrollRail(statuses, 6, 4, 0, 0)
+	thumb, _ := railGeometry(6, 4, 0)
+	if thumb < 1 || thumb > 4 {
+		t.Fatalf("thumb = %d, want 1..4", thumb)
+	}
+	for i := 0; i < thumb; i++ {
+		if got := stripRailStyle(rail[i]); got != railThumbGlyph {
+			t.Errorf("thumb row %d glyph = %q, want %q", i, got, railThumbGlyph)
+		}
+	}
+}
+
+// Padding rows above a short list own no row, so they stay a plain grey
+// track and never take a status hue.
+func TestScrollRailPadRowsStayTrack(t *testing.T) {
+	compat.Profile = colorprofile.ANSI256
+	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
+	statuses := []registry.Status{registry.StatusWorking, registry.StatusWorking}
+	rail := scrollRail(statuses, 2, 5, 0, 3)
+	if len(rail) != 5 {
+		t.Fatalf("rail rows = %d, want 5", len(rail))
+	}
+	for i := 0; i < 3; i++ {
+		if !strings.Contains(rail[i], "2;38;5;8") {
+			t.Errorf("pad row %d = %q, want grey dim track", i, rail[i])
+		}
+		if got := stripRailStyle(rail[i]); got != railTrackGlyph {
+			t.Errorf("pad row %d glyph = %q, want %q", i, got, railTrackGlyph)
+		}
+	}
+	if !strings.Contains(rail[3], "1;38;5;2") {
+		t.Errorf("thumb row 3 = %q, want bold working hue", rail[3])
+	}
+	if !strings.Contains(rail[4], "1;38;5;2") {
+		t.Errorf("thumb row 4 = %q, want bold working hue", rail[4])
+	}
+}
+
+// The thumb span tracks the list length: a long list gets a short thumb and
+// a short list fills the rail.
+func TestRailGeometryThumbSpan(t *testing.T) {
+	thumb, start := railGeometry(100, 20, 0)
+	if thumb != 4 || start != 0 {
+		t.Errorf("railGeometry(100, 20, 0) = %d, %d, want 4, 0", thumb, start)
+	}
+	thumb, start = railGeometry(100, 20, 80)
+	if thumb != 4 || start != 16 {
+		t.Errorf("railGeometry(100, 20, 80) = %d, %d, want 4, 16", thumb, start)
+	}
+	thumb, start = railGeometry(4, 20, 0)
+	if thumb != 20 || start != 0 {
+		t.Errorf("railGeometry(4, 20, 0) = %d, %d, want 20, 0", thumb, start)
+	}
+	thumb, start = railGeometry(50, 1, 0)
+	if thumb != 1 || start != 0 {
+		t.Errorf("railGeometry(50, 1, 0) = %d, %d, want 1, 0", thumb, start)
+	}
+}
+
+func stripRailStyle(row string) string {
+	var out strings.Builder
+	for i := 0; i < len(row); i++ {
+		c := row[i]
+		if c == 0x1b {
+			for i < len(row) && row[i] != 0x6d {
+				i++
+			}
+			continue
+		}
+		out.WriteByte(c)
+	}
+	return out.String()
+}
