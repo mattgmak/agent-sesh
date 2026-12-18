@@ -23,6 +23,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Widget};
 use ratatui::{Frame, Terminal};
 use serde_json::Value;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::port::Profile;
 
@@ -495,18 +496,6 @@ impl App {
             }
             return false;
         }
-        let key = preview_content_key(&msg.content);
-        crate::perf::perf("preview_end", &msg.target);
-        // Same gate as adopt_cached_preview: only a shorter capture leaves
-        // glyphs behind that the ratatui diff would not overwrite.
-        let shrink = msg.content.len() < self.preview.content.len();
-        if msg.error.is_empty()
-            && msg.target == self.preview.target
-            && key == self.preview.key
-            && msg.error == self.preview.error
-        {
-            return false;
-        }
         // Normalise the capture at the source: one shape per target, so a
         // capture that landed mid repaint never reaches the screen.
         let content = if msg.error.is_empty() {
@@ -515,12 +504,25 @@ impl App {
         } else {
             msg.content.clone()
         };
+        // Key the text we store, like Go: the preview key, the cache key and
+        // the displayed text then hold the same normalized bytes.
+        let key = preview_content_key(&content);
+        crate::perf::perf("preview_end", &msg.target);
+        if msg.error.is_empty()
+            && msg.target == self.preview.target
+            && key == self.preview.key
+            && msg.error == self.preview.error
+        {
+            return false;
+        }
         self.preview.content = content.clone();
         self.preview.error = msg.error.clone();
         self.preview.key = key;
         self.preview.fetched = Some(Instant::now());
         self.preview.loading = false;
-        self.preview.repaint = shrink;
+        // Go returns tea.ClearScreen on every changed capture, so a shorter or
+        // restyled result cannot leave a stale glyph in the preview rect.
+        self.preview.repaint = true;
         self.dirty = true;
         if msg.error.is_empty() {
             store_preview_capture(&msg.target, &content);
@@ -1546,10 +1548,17 @@ fn render_preview_block(app: &mut App, width: usize, height: usize) -> String {
     lines.join("\n")
 }
 
-/// Pad one line to `width` columns. SGR escapes count zero columns.
-fn pad_preview_line(line: &str, width: usize) -> String {
+/// Visible width of one captured line, SGR excluded. Go measures grapheme
+/// clusters, so a combining mark or join sequence counts its cluster.
+fn line_display_width(line: &str) -> usize {
     let mut visible = 0usize;
     let mut in_sgr = false;
+    let mut run = String::new();
+    let mut add = |text: &str| {
+        for cluster in text.graphemes(true) {
+            visible += crate::width::cluster_width(cluster);
+        }
+    };
     for c in line.chars() {
         if in_sgr {
             if c == 'm' {
@@ -1558,11 +1567,20 @@ fn pad_preview_line(line: &str, width: usize) -> String {
             continue;
         }
         if c == '\x1b' {
+            add(&run);
+            run.clear();
             in_sgr = true;
             continue;
         }
-        visible += crate::width::rune_width(c);
+        run.push(c);
     }
+    add(&run);
+    visible
+}
+
+/// Pad one line to `width` columns. SGR escapes count zero columns.
+fn pad_preview_line(line: &str, width: usize) -> String {
+    let visible = line_display_width(line);
     let mut out = line.to_string();
     for _ in visible..width {
         out.push(' ');
@@ -1590,13 +1608,18 @@ fn preview_cells(line: &str, width: usize) -> Vec<PreviewCell> {
             rest = &rest[(end + 1).min(rest.len())..];
             continue;
         }
-        let c = rest.chars().next().unwrap_or(' ');
-        let wide = crate::width::rune_width(c) > 1;
-        cells.push((c.to_string(), style));
-        if wide {
-            cells.push((String::new(), style));
+        let run_end = rest.find('\x1b').unwrap_or(rest.len());
+        for cluster in rest[..run_end].graphemes(true) {
+            let w = crate::width::cluster_width(cluster);
+            if w == 0 {
+                continue;
+            }
+            cells.push((cluster.to_string(), style));
+            for _ in 1..w {
+                cells.push((String::new(), style));
+            }
         }
-        rest = &rest[c.len_utf8()..];
+        rest = &rest[run_end..];
     }
     cells.truncate(width);
     while cells.len() < width {
@@ -1718,6 +1741,35 @@ fn preview_tail(
     (body, faint)
 }
 
+/// Drop grapheme clusters that occupy no cell. Go's renderer decodes one
+/// sequence per cluster and drops every width-zero sequence, so U+200B never
+/// reaches a cell. Stripping at ingest keeps the stored text, its hash and
+/// the screen in step.
+fn strip_zero_width_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while !rest.is_empty() {
+        if rest.starts_with('\x1b') {
+            if let Some(end) = rest.find('m') {
+                out.push_str(&rest[..=end]);
+                rest = &rest[end + 1..];
+                continue;
+            }
+            out.push('\x1b');
+            rest = &rest[1..];
+            continue;
+        }
+        let run_end = rest.find('\x1b').unwrap_or(rest.len());
+        for cluster in rest[..run_end].graphemes(true) {
+            if crate::width::cluster_width(cluster) > 0 {
+                out.push_str(cluster);
+            }
+        }
+        rest = &rest[run_end..];
+    }
+    out
+}
+
 /// Normalise one capture so every capture of a target holds one shape:
 /// drop the trailing blank rows, trim trailing whitespace per line, drop the
 /// leading blank rows, keep the tail `rows` lines, then clip and pad every
@@ -1728,7 +1780,7 @@ fn normalize_capture(content: &str, width: usize, rows: usize) -> String {
     let mut all: Vec<String> = content
         .replace("\r\n", "\n")
         .lines()
-        .map(|l| l.to_string())
+        .map(strip_zero_width_line)
         .collect();
     while all.len() > 1 && all.last().map_or(false, |l| l.trim().is_empty()) {
         all.pop();
@@ -1958,11 +2010,9 @@ fn event_loop(
         }
         // The capture runs on a worker thread. The loop only collects it, so a
         // slow tmux call never stalls a keypress or a redraw.
-        // A finished capture rewrites the preview rows only. Clearing the
-        // terminal on every tick drops the previous buffer and flashes the
-        // list and the rail. Clear it once per content change instead: the
-        // ratatui diff skips the cells that match the previous frame, and a
-        // terminal keeps the glyphs of the longer preview when it does.
+        // A changed capture clears the screen once, like Go tea.ClearScreen.
+        // An unchanged capture does not, so a cached switch stays quiet and
+        // the ratatui diff repaints only the cells the capture changed.
         app.take_preview();
         if app.take_preview_repaint() {
             crate::perf::perf("clear", "");
@@ -2935,6 +2985,18 @@ mod sgr {
         assert_eq!(cells[5].1.fg, None, "{:#?}", cells[5].1);
     }
 
+    /// A zero-width space takes no terminal column. Go drops it at the cell
+    /// layer, so the glyph that follows must land on its real column.
+    #[test]
+    fn zero_width_space_keeps_the_next_glyph_on_its_column() {
+        let cells = super::preview_cells("AB\u{200B}CD tail", 20);
+        assert_eq!(cells[0].0, "A");
+        assert_eq!(cells[1].0, "B");
+        assert_eq!(cells[2].0, "C", "{:?}", cells);
+        assert_eq!(cells[3].0, "D", "{:?}", cells);
+        assert_eq!(super::normalize_capture("AB\u{200B}CD", 6, 1), "ABCD  ");
+    }
+
     /// A 24-bit SGR must survive the parse and the buffer write: the frame
     /// carries real RGB, not a clamped palette entry.
     #[test]
@@ -3346,6 +3408,80 @@ mod schedule {
         assert!(lines.iter().all(|l| l.chars().count() == 40), "{lines:?}");
         assert!(lines[0].starts_with("short"), "{lines:?}");
         assert!(lines[1..].iter().all(|l| l.trim().is_empty()), "{lines:?}");
+    }
+
+    /// Feed one finished capture to the preview path without a tmux call.
+    fn push_capture(app: &mut App, target: &str, content: &str) -> bool {
+        let (tx, rx) = mpsc::channel();
+        tx.send(PreviewMsg {
+            seq: app.preview.seq,
+            target: target.to_string(),
+            content: content.to_string(),
+            error: String::new(),
+        })
+        .unwrap();
+        app.preview.pending = target.to_string();
+        app.preview.inflight = Some(rx);
+        app.take_preview()
+    }
+
+    /// An unchanged normalized capture must not clear the screen, because a
+    /// clear on every tick flashes the list and the rail.
+    #[test]
+    fn unchanged_normalized_capture_asks_for_no_clear() {
+        let _g = lock_tests();
+        invalidate_preview_cache("%z1");
+        let mut app = app_with(&["%z1"]);
+        app.preview.target = "%z1".to_string();
+        assert!(
+            push_capture(&mut app, "%z1", "one line\n"),
+            "the first capture changes"
+        );
+        assert!(app.take_preview_repaint(), "a changed capture clears once");
+        assert!(!app.take_preview_repaint(), "the clear flag drains");
+        assert_eq!(app.preview.key, preview_content_key(&app.preview.content));
+        assert!(
+            !push_capture(&mut app, "%z1", "one line  \n\n"),
+            "trailing space and rows normalize away"
+        );
+        assert!(!app.take_preview_repaint(), "an unchanged capture is quiet");
+        assert!(
+            !push_capture(&mut app, "%z1", "one\u{200B} line\n"),
+            "a stripped zero-width char does not change the key"
+        );
+        assert!(!app.take_preview_repaint());
+        assert!(push_capture(&mut app, "%z1", "other line\n"));
+        assert!(app.take_preview_repaint(), "a changed capture clears");
+        invalidate_preview_cache("%z1");
+    }
+
+    /// After a switch back to a cached target, the adopted key must equal the
+    /// hash of the normalized text, and a matching capture must stay quiet.
+    #[test]
+    fn normalized_key_matches_the_cache_key_after_a_switch_back() {
+        let _g = lock_tests();
+        invalidate_preview_cache("%k1");
+        invalidate_preview_cache("%k2");
+        let mut app = app_with(&["%k1", "%k2"]);
+        app.preview.target = "%k1".to_string();
+        assert!(push_capture(&mut app, "%k1", "first  \u{200B}body\n\n"));
+        assert!(app.take_preview_repaint());
+        let normalized = app.preview.content.clone();
+        assert_eq!(app.preview.key, preview_content_key(&normalized));
+        let (cached, cache_key) = cached_preview("%k1");
+        assert_eq!(cached, normalized);
+        assert_eq!(cache_key, app.preview.key);
+        app.cursor = 1;
+        app.adopt_cached_preview("%k2");
+        app.cursor = 0;
+        app.adopt_cached_preview("%k1");
+        assert_eq!(app.preview.content, normalized);
+        assert_eq!(app.preview.key, cache_key);
+        assert_eq!(app.preview.key, preview_content_key(&app.preview.content));
+        assert!(!push_capture(&mut app, "%k1", "first  \u{200B}body\n\n"));
+        assert!(!app.take_preview_repaint());
+        invalidate_preview_cache("%k1");
+        invalidate_preview_cache("%k2");
     }
 
     /// A stale capture must not freeze the loading placeholder.

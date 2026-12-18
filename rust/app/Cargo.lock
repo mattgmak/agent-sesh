@@ -1076,6 +1076,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tmux-rs",
+ "unicode-segmentation",
  "unicode-width",
 ]
 

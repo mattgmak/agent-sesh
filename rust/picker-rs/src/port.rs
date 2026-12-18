@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 use serde_json::{Value, json};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::tui;
 
@@ -696,14 +697,21 @@ fn ansi_truncate(line: &str, width: usize) -> String {
                 continue;
             }
         }
-        let c = rest.chars().next().unwrap();
-        let w = char_width(c);
-        if used + w > width {
+        let run_end = rest.find('\x1b').unwrap_or(rest.len());
+        let mut cut = false;
+        for cluster in rest[..run_end].graphemes(true) {
+            let w = crate::width::cluster_width(cluster);
+            if used + w > width {
+                cut = true;
+                break;
+            }
+            used += w;
+            out.push_str(cluster);
+        }
+        if cut {
             break;
         }
-        used += w;
-        out.push(c);
-        rest = &rest[c.len_utf8()..];
+        rest = &rest[run_end..];
     }
     if in_sgr {
         out.push_str("\x1b[0m");
@@ -736,6 +744,10 @@ fn char_width(c: char) -> usize {
         return 0;
     }
     if c.is_control() {
+        return 0;
+    }
+    // Zero-width format characters and combining marks take no cell.
+    if crate::width::rune_width(c) == 0 {
         return 0;
     }
     // Common combining marks.

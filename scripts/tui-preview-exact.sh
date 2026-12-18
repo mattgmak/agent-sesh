@@ -1,9 +1,10 @@
 #!/bin/sh
 # tui-preview-exact.sh: the preview region must equal the expected block
 # exactly, cell for cell including trailing spaces, for every fixture shape.
-# Fixtures cover tiny, tall, wide and mixed captures so a stale head or a
-# scrolled frame cannot hide. Fails on 30c676f.
+# Fixtures cover tiny, tall, wide, mixed and zero-width captures so a stale
+# head or a scrolled frame cannot hide. Fails on 30c676f.
 set -eu
+unset TMUX TMUX_PANE
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 RUN=${RUN_DIR:-/tmp/agent-sesh-exact}
@@ -44,6 +45,13 @@ chmod 700 "$RUN/tmux-$(id -u)"
   i=1
   while [ $i -le 18 ]; do printf 'TAIL-%03d %s\n' $i "$(printf 't%.0s' $(seq 1 16))"; i=$((i + 1)); done
 } > "$RUN/fixtures/f5"
+{
+  i=1
+  while [ $i -le 12 ]; do
+    printf 'ZWSP-%03d A\342\200\213B aligned tail\n' $i
+    i=$((i + 1))
+  done
+} > "$RUN/fixtures/f6"
 
 cat > "$RUN/bin/pi" <<'EOF'
 #!/bin/sh
@@ -66,7 +74,7 @@ export AGENT_SESH_DISABLE_DISCOVER=1
 [ -z "${KEEP:-}" ] && tmux kill-server 2>/dev/null || true
 tmux new-session -d -s toy -n pick -x $W -y $H "$BIN"
 i=1
-while [ $i -le 5 ]; do
+while [ $i -le 6 ]; do
   tmux new-window -t toy -n "w$i" "$RUN/bin/pi $RUN/fixtures/f$i"
   i=$((i + 1))
 done
@@ -75,7 +83,7 @@ now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 {
   printf '{"version":1,"sessions":['
   i=1
-  while [ $i -le 5 ]; do
+  while [ $i -le 6 ]; do
     [ $i -gt 1 ] && printf ','
     printf '{"id":"s%d","title":"s%d","pi_session_name":"s%d","tmux_session":"toy","tmux_window":"w%d","tmux_pane":"%%d","tmux_target":"%%%d","agent":"pi","model":"m","branch":"main","cwd":"/tmp","status":"idle","last_prompt":"p","updated_at":"%s","created_at":"%s"}' \
       $i $i $i $i $i "$now" "$now"
@@ -120,6 +128,7 @@ check_state() {
     LONG-*) fx=f3 ;;
     WIDE-*) fx=f4 ;;
     HEAD-*) fx=f5 ;;
+    ZWSP-*) fx=f6 ;;
     *) fx="" ;;
   esac
   [ -z "$fx" ] && return 0
@@ -127,6 +136,9 @@ check_state() {
   visited="$visited $fx"
   # The pane is W columns: a fixture line longer than W wraps to two
   # pane rows. Fold first, then take the tail rows the preview shows.
+  # Go's renderer drops a zero-width grapheme before it reaches a cell, and
+  # the Rust path strips it at ingest, so the expected block holds no U+200B.
+  LC_ALL=C sed 's/\xe2\x80\x8b//g' "$RUN/fixtures/$fx" > "$RUN/stripped-$fx"
   awk -v w=$PREVIEW_W -v h=$PREVIEW_H -v W=$W '
     {
       while (length($0) > W) {
@@ -134,7 +146,7 @@ check_state() {
         $0 = substr($0, W + 1)
       }
       print $0
-    }' "$RUN/fixtures/$fx" > "$RUN/folded-$fx"
+    }' "$RUN/stripped-$fx" > "$RUN/folded-$fx"
   nfx=$(wc -l < "$RUN/folded-$fx")
   startfx=$((nfx - PREVIEW_H + 1))
   [ $startfx -lt 1 ] && startfx=1
@@ -185,7 +197,7 @@ while [ $i -lt 16 ] && [ -z "${SKIP_KEYS:-}" ]; do
   check_state
 done
 echo "visited=$visited"
-for fx in f1 f2 f3 f4 f5; do
+for fx in f1 f2 f3 f4 f5 f6; do
   [ -n "${SKIP_KEYS:-}" ] && break
   case " $visited " in *" $fx "*) ;; *) echo "tui-preview-exact: FAIL coverage $fx ($BIN)"; fail=1 ;; esac
 done

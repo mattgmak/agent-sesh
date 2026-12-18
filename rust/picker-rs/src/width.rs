@@ -6,11 +6,17 @@
 //! highlight lands one cell off and garbles the row.
 //! The Go picker mirrors this rule in `internal/picker/width.go`.
 
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Terminal columns one character occupies. Combining marks report zero.
 pub fn rune_width(c: char) -> usize {
     UnicodeWidthChar::width(c).unwrap_or(1)
+}
+
+/// Terminal columns one grapheme cluster occupies. Go `ansi.StringWidth`
+/// measures clusters, so an emoji join sequence counts two cells.
+pub fn cluster_width(cluster: &str) -> usize {
+    UnicodeWidthStr::width(cluster)
 }
 
 /// Terminal columns `s` occupies.
@@ -40,6 +46,13 @@ mod tests {
     fn combining_marks_count_zero_columns() {
         assert_eq!(rune_width('\u{0301}'), 0);
         assert_eq!(str_width("e\u{0301}x"), 2);
+    }
+
+    #[test]
+    fn zero_width_format_codepoints_take_no_cell() {
+        assert_eq!(rune_width('\u{200B}'), 0);
+        assert_eq!(cluster_width("\u{200B}"), 0);
+        assert_eq!(cluster_width("e\u{0301}"), 1);
     }
 
     #[test]
