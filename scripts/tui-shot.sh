@@ -37,7 +37,7 @@ TRACE=${TRACE:-0}
 
 while [ $# -gt 0 ]; do
   case $1 in
-    --keys) shift; KEYS=$* ;;
+    --keys) shift; KEYS=$*; break ;;
     --query) shift; QUERY=$1 ;;
     --compare) COMPARE=1 ;;
     --bin) shift; BIN=$1 ;;

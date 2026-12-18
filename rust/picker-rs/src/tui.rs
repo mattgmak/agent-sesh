@@ -1111,8 +1111,11 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
         let session = &app.sessions[*session_index];
         let status = crate::port::display_status(session);
         // Go marks `i == opts.cursor` over the forward entry order, not over
-        // the bottom-up rows it builds.
-        let selected = *session_index == app.cursor;
+        // the bottom-up rows it builds. `session_index` names the session and
+        // `app.cursor` names a slot in `visible`, so compare the session the
+        // cursor selects. A filter remaps `visible`, and the raw compare would
+        // put the gutter on the session whose index equals the cursor.
+        let selected = *session_index == app.visible.get(app.cursor).copied().unwrap_or(usize::MAX);
         let mut lines = row_lines(session, &app.filter, body_width, app.profile);
         let gutter = gutter_style(&status, selected, app.profile);
         lines = lines
@@ -2526,8 +2529,12 @@ mod tests {
         )
         .unwrap();
         terminal.draw(|f| draw(f, &mut app)).unwrap();
-        app.move_cursor(1);
-        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        // Arrow through entries in both directions: the stale-cell leak shows
+        // up after a burst, not after one move.
+        for delta in [1isize, -1, 1, -1] {
+            app.move_cursor(delta);
+            terminal.draw(|f| draw(f, &mut app)).unwrap();
+        }
 
         let mut mt = Terminal::new(TestBackend::new(120, 30)).unwrap();
         mt.draw(|f| draw(f, &mut app)).unwrap();
@@ -2571,6 +2578,92 @@ mod tests {
         }
         assert!(selected >= 1, "a selected gutter must exist");
         assert!(dimmed >= 1, "the deselected gutter lost its dim marker");
+    }
+
+    /// Draw one frame and report, per row, the gutter cell at column 1:
+    /// its selected background and its dim modifier.
+    fn gutter_cells(
+        app: &mut App,
+        terminal: &mut Terminal<TestBackend>,
+        height: u16,
+    ) -> Vec<(bool, bool)> {
+        terminal.draw(|f| draw(f, app)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        (0..height)
+            .map(|y| {
+                let cell = &buf[(1, y)];
+                (
+                    cell.bg == Color::Indexed(15),
+                    cell.modifier.contains(Modifier::DIM),
+                )
+            })
+            .collect()
+    }
+
+    /// Entry-switch regression: arrow down and up. Exactly one row must carry
+    /// the selected gutter style, that row must be the cursor row, and the row
+    /// the cursor left must drop back to the dim style.
+    #[test]
+    fn entry_switch_keeps_one_selected_row_on_the_cursor() {
+        let mut app = app_with_sessions();
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let mut previous = None;
+        for delta in [-1isize, 1, -1, 1] {
+            app.move_cursor(delta);
+            let gutters = gutter_cells(&mut app, &mut terminal, 30);
+            // The gutter prefixes every row of an entry, so group the
+            // selected cells into blocks: one entry must carry the style.
+            let mut blocks: Vec<usize> = Vec::new();
+            let mut prev = false;
+            for (y, (on, _)) in gutters.iter().enumerate() {
+                if *on && !prev {
+                    blocks.push(y);
+                }
+                prev = *on;
+            }
+            assert_eq!(
+                blocks.len(),
+                1,
+                "one selected entry after {delta}: {blocks:?}"
+            );
+            let row = blocks[0];
+            if let Some(old) = previous {
+                let (_, dimmed): (bool, bool) = gutters[old];
+                assert!(dimmed, "the row the cursor left lost its dim style");
+            }
+            previous = Some(row);
+            let sel = app.visible[app.cursor];
+            let name = app.sessions[sel]["pi_session_name"]
+                .as_str()
+                .unwrap_or_default();
+            let buf = terminal.backend().buffer().clone();
+            let text: String = (0..120).map(|x| buf[(x, row as u16)].symbol()).collect();
+            assert!(
+                text.contains(name),
+                "the selected gutter sits on {text:?}, want {name}"
+            );
+        }
+        // A filter remaps `visible`, so the cursor slot and the session index
+        // diverge. The fuzzy scorer matches every session here, so pin the
+        // visible list to one session to force that divergence.
+        app.visible = vec![1];
+        app.cursor = 0;
+        let gutters = gutter_cells(&mut app, &mut terminal, 30);
+        let selected: Vec<usize> = gutters
+            .iter()
+            .enumerate()
+            .filter(|(_, (on, _))| *on)
+            .map(|(y, _)| y)
+            .collect();
+        assert!(!selected.is_empty(), "a selected gutter under a filter");
+        let buf = terminal.backend().buffer().clone();
+        let text: String = (0..120)
+            .map(|x| buf[(x, selected[0] as u16)].symbol())
+            .collect();
+        assert!(
+            text.contains("picker-port-2"),
+            "the filtered selection sits on {text:?}"
+        );
     }
 }
 
