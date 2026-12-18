@@ -368,7 +368,10 @@ for case_name in $CASES; do
   # Go capture reads one row short of the Rust one. The rail glyph gate pins
   # the glyph too, so a skinny rail cannot pass on row count alone.
   rail_glyph='█'
+  rail_gutter='▌'
   railTrackGrey=8
+  # The thumb marks one entry, and one entry owns at most this many rows.
+  RAIL_THUMB_MAX=6
   rail_sep='│'
   rail_rows() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" | grep -c "$rail_glyph$rail_sep"; }
   rail_glyph_rows() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" | grep -c "$rail_glyph"; }
@@ -448,9 +451,12 @@ for case_name in $CASES; do
     printf '  FAIL  %s rail sgr\n        rust: %s\n        go:   %s\n' "$case_name" "$rs" "$gs"
   fi
   # Rail hue gate. The status hue owns the thumb rows only, so a pad row and a
-  # track row stay grey 8 dim. Three leaks fail here: a rail row that carries
-  # no intensity bit at all, a dim row that keeps a status hue, and a first
-  # rail row that is not a grey dim track row.
+  # track row stay grey 8 dim. The gate compares every rail row against the
+  # colour that row must carry: a track row must be grey 8, and a thumb row
+  # must carry the hue of the gutter cell on the same row, because the gutter
+  # names the status of the row the rail row covers. Intensity alone would
+  # pass a rail whose hue survives at one uniform intensity, which is the leak
+  # this gate exists for. A thumb that swallows the rail fails on run length.
   rail_row_sgr() {
     awk -v g="$rail_glyph" '
       BEGIN { esc = sprintf("%c", 27) }
@@ -471,63 +477,88 @@ for case_name in $CASES; do
         }
       }' "$1"
   }
-  # Prints plain track leaked thumb hued. A row counts as plain when it holds
-  # no intensity bit at all, which is the leak: the rail cell inherits the
-  # entry row attribute instead of carrying its own. Bold means thumb, dim
-  # without bold means track or pad. One awk, no pipeline: a pipeline inside a
-  # command substitution deadlocks dash, because the subshell keeps the write
-  # end of the pipe open and the reader never sees EOF.
-  rail_hue_gate() {
-    awk -v grey="$railTrackGrey" -v g="$rail_glyph" '
+  # One line per rail row: <row> <gutter run> <rail run>. A cell style can
+  # split over two SGR sequences, so the gate accumulates the runs in front of
+  # each glyph and clears them on the next visible character. The gutter glyph
+  # is the first cell of the row, so its run names the status of that row.
+  rail_row_hues() {
+    awk -v gg="$rail_gutter" -v rg="$rail_glyph" '
       BEGIN { esc = sprintf("%c", 27) }
       {
-        s = $0; i = 1; n = length(s); buf = ""
+        s = $0; i = 1; n = length(s); buf = ""; g = ""
         while (i <= n) {
           if (substr(s, i, 1) == esc && substr(s, i + 1, 1) == "[") {
             j = index(substr(s, i + 1), "m")
             if (j > 1) {
-              buf = (buf == "" ? "" : buf ";") substr(s, i + 2, j - 2)
+              e = substr(s, i + 2, j - 2)
+              buf = (buf == "" ? e : buf ";" e)
               i = i + j + 1
               continue
             }
           }
-          if (substr(s, i, 1) == g) { classify(buf); continue }
+          c = substr(s, i, 1)
+          if (c == gg) g = buf
+          if (c == rg) { printf "%d %s %s\n", NR - 1, (g == "" ? "-" : g), buf; i++; continue }
           buf = ""
           i++
         }
-      }
-      function classify(run,   p, k, bold, dim, hue) {
-        bold = 0; dim = 0; hue = ""; n = split(run, p, ";")
-        for (k = 1; k <= n; k++) {
-          if ((p[k] == "38" || p[k] == "48") && p[k + 1] == "5") {
-            hue = p[k + 2]; k += 2; continue
-          }
-          if (p[k] == "1") bold = 1
-          else if (p[k] == "2") dim = 1
-        }
-        if (!bold && !dim) { plain++; return }
-        if (bold) { thumb++; if (hue != "" && hue != grey) hued++; return }
-        track++; if (hue != "" && hue != grey) leaked++
-      }
-      END { printf "%d %d %d %d %d\n", plain + 0, track + 0, leaked + 0, thumb + 0, hued + 0 }
-    ' "$1"
+      }' "$1"
   }
-  # A row with no intensity bit is the leak. Bold means thumb, dim without bold
-  # means track or pad. A status hue is any 38;5;N with N outside the grey set.
-  read -r g_plain g_track g_leaked g_thumb g_hued <<EOF
+  # Prints plain track leaked thumb hued long. Bold means thumb, dim without
+  # bold means track or pad. One awk per pass, no pipeline: a pipeline inside a
+  # command substitution deadlocks dash, because the subshell keeps the write
+  # end of the pipe open and the reader never sees EOF.
+  rail_hue_gate() {
+    rail_row_hues "$1" >"$RUN/rail_rows.txt"
+    awk -v grey="$railTrackGrey" '
+      function hue(run,   p, k, n, h, bg) {
+        n = split(run, p, ";"); h = ""; bg = ""
+        for (k = 1; k <= n; k++) {
+          if (p[k] == "38" && p[k + 1] == "5") { h = p[k + 2]; k += 2 }
+          else if (p[k] == "48" && p[k + 1] == "5") { bg = p[k + 2]; k += 2 }
+        }
+        return h == "" ? bg : h
+      }
+      function bold(run,   p, k, n) {
+        n = split(run, p, ";")
+        for (k = 1; k <= n; k++) { if (p[k] == "1") return 1; if (p[k] == "22") return 0 }
+        return 0
+      }
+      function dim(run,   p, k, n) {
+        n = split(run, p, ";")
+        for (k = 1; k <= n; k++) if (p[k] == "2") return 1
+        return 0
+      }
+      {
+        gh = hue($2); run = $3
+        b = bold(run); d = dim(run); h = hue(run)
+        if (!b && !d) { plain++; seq = 0; next }
+        if (b) {
+          thumb++; seq++
+          if (seq > long) long = seq
+          if (gh != "" && h != gh) hued++
+          next
+        }
+        track++; seq = 0
+        if (h != grey) leaked++
+      }
+      END { printf "%d %d %d %d %d %d\n", plain + 0, track + 0, leaked + 0, thumb + 0, hued + 0, long + 0 }
+    ' "$RUN/rail_rows.txt"
+  }
+  # A row with no intensity bit is the leak. A row whose hue differs from the
+  # hue its own gutter names is the leak. A thumb run longer than the row
+  # height of one entry is the leak.
+  read -r g_plain g_track g_leaked g_thumb g_hued g_long <<EOF
 $(rail_hue_gate "$RUN/$case_name.rust.idle.raw")
 EOF
   g_first=$(rail_row_sgr "$RUN/$case_name.rust.idle.raw" | head -1)
-  case "$g_first" in
-    *";2;38;5;8"*|"2;38;5;8"*) g_first_ok=1 ;;
-    *) g_first_ok=0 ;;
-  esac
-  if [ "$g_plain" = 0 ] && [ "$g_leaked" = 0 ] && [ "$g_track" -gt 0 ] && [ "$g_first_ok" = 1 ]; then
-    pass "$case_name rail hue (track=$g_track thumb=$g_thumb)"
+  if [ "$g_plain" = 0 ] && [ "$g_leaked" = 0 ] && [ "$g_hued" = 0 ] && \
+     [ "$g_thumb" -gt 0 ] && [ "$g_long" -le "$RAIL_THUMB_MAX" ]; then
+    pass "$case_name rail hue (track=$g_track thumb=$g_thumb longest=$g_long)"
   else
     FAILED=$((FAILED + 1))
-    printf '  FAIL  %s rail hue plain=%s leaked=%s track=%s thumb=%s hued=%s first=%s\n' \
-      "$case_name" "$g_plain" "$g_leaked" "$g_track" "$g_thumb" "$g_hued" "$g_first"
+    printf '  FAIL  %s rail hue plain=%s leaked=%s track=%s thumb=%s hued=%s long=%s first=%s\n' \
+      "$case_name" "$g_plain" "$g_leaked" "$g_track" "$g_thumb" "$g_hued" "$g_long" "$g_first"
   fi
   # Goldens come from the Rust run: the Go tea runtime drops the top frame
   # row when the view is one row taller than the window, so the Go capture
