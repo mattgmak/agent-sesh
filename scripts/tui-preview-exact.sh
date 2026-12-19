@@ -11,12 +11,21 @@ RUN=${RUN_DIR:-/tmp/agent-sesh-exact}
 BIN=${BIN:-/tmp/agent-sesh/bin/agent-sesh-rust}
 W=200
 H=50
-# Both binaries keep the separator at column 61 and the content at 63, so the
-# default column works for either. A caller passes PREVIEW_COL to move it.
-PREVIEW_COL=${PREVIEW_COL:-63}
-PREVIEW_W=${PREVIEW_W:-137}
-PREVIEW_ROW=2
-PREVIEW_H=48
+# The Rust picker draws no outer frame: the preview content starts at column
+# 62, row 1, and fills 139 columns and 49 rows. The Go picker keeps its frame,
+# so it passes PREVIEW_COL=63 PREVIEW_W=137 PREVIEW_ROW=2 PREVIEW_H=48.
+PREVIEW_COL=${PREVIEW_COL:-62}
+PREVIEW_W=${PREVIEW_W:-139}
+PREVIEW_ROW=${PREVIEW_ROW:-1}
+PREVIEW_H=${PREVIEW_H:-50}
+# Without a right frame border, tmux capture trims the trailing padding. Trim
+# both sides when the preview reaches the pane edge. A framed capture keeps the
+# border at the edge and stays cell for cell.
+if [ $((PREVIEW_COL + PREVIEW_W - 1)) -ge "$W" ]; then
+  TRIM_TRAILING=1
+else
+  TRIM_TRAILING=0
+fi
 
 rm -rf "$RUN"
 mkdir -p "$RUN/bin" "$RUN/fixtures" "$RUN/state/agent-sesh" "$RUN/tmux-$(id -u)"
@@ -121,15 +130,14 @@ check_state() {
   tmux capture-pane -p -N -t toy:pick > "$RUN/frame.txt"
   awk -v c=$PREVIEW_COL -v w=$PREVIEW_W -v r=$PREVIEW_ROW -v h=$PREVIEW_H '
     NR >= r && NR < r + h { print substr($0, c, w) }' "$RUN/frame.txt" > "$RUN/got.txt"
-  got_first=$(awk -v c=$PREVIEW_COL -v r=$PREVIEW_ROW 'NR == r { print substr($0, c, 9) }' "$RUN/frame.txt")
-  case $got_first in
-    TINY-*) fx=f1 ;;
-    MED-*) fx=f2 ;;
-    LONG-*) fx=f3 ;;
-    WIDE-*) fx=f4 ;;
-    HEAD-*) fx=f5 ;;
-    ZWSP-*) fx=f6 ;;
-    *) fx="" ;;
+  fx=""
+  case "$(cat "$RUN/got.txt")" in
+    *TINY-*) fx=f1 ;;
+    *MED-*) fx=f2 ;;
+    *LONG-*) fx=f3 ;;
+    *WIDE-*) fx=f4 ;;
+    *HEAD-*|*TAIL-*) fx=f5 ;;
+    *ZWSP-*) fx=f6 ;;
   esac
   [ -z "$fx" ] && return 0
   case " $visited " in *" $fx "*) return 0 ;; esac
@@ -148,7 +156,12 @@ check_state() {
       print $0
     }' "$RUN/stripped-$fx" > "$RUN/folded-$fx"
   nfx=$(wc -l < "$RUN/folded-$fx")
-  startfx=$((nfx - PREVIEW_H + 1))
+  # The source pane holds H rows and the fixture ends in a newline, so it
+  # exposes at most H-1 content lines. The preview keeps the tail that fits.
+  vis=$((H - 1))
+  show=$PREVIEW_H
+  [ $show -gt $vis ] && show=$vis
+  startfx=$((nfx - show + 1))
   [ $startfx -lt 1 ] && startfx=1
   awk -v w=$PREVIEW_W -v h=$PREVIEW_H -v s=$startfx '
     NR >= s {
@@ -160,6 +173,12 @@ check_state() {
     END {
       while (c++ < h) printf "%" w "s\n", ""
     }' "$RUN/folded-$fx" > "$RUN/want-$fx.txt"
+  if [ "$TRIM_TRAILING" = 1 ]; then
+    awk '{ sub(/ +$/, ""); print }' "$RUN/want-$fx.txt" > "$RUN/want-$fx.trim"
+    mv "$RUN/want-$fx.trim" "$RUN/want-$fx.txt"
+    awk '{ sub(/ +$/, ""); print }' "$RUN/got.txt" > "$RUN/got.trim"
+    mv "$RUN/got.trim" "$RUN/got.txt"
+  fi
   if ! diff -u "$RUN/want-$fx.txt" "$RUN/got.txt" > "$RUN/diff-$fx.txt"; then
     echo "tui-preview-exact: FAIL $fx ($BIN)"
     head -20 "$RUN/diff-$fx.txt"

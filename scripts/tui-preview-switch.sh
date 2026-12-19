@@ -149,7 +149,7 @@ EOF
 
 # --- picker -----------------------------------------------------------------
 # The preview column starts after the 60-column list plus the separator.
-# Cut the frame from column 62 to the right edge.
+# Cut the preview from column 62 to the right edge.
 "$TMUX_REAL" -f /dev/null -L "$SOCK" new-session -d -s psw-run -x "$W" \
   -y "$H" env XDG_STATE_HOME="$RUN/state" TERM=xterm-256color \
   AGENT_SESH_DEBUG_LOG="$RUN/picker.log" "$BIN" || exit 1

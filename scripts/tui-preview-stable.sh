@@ -114,8 +114,8 @@ trap cleanup EXIT
 WD=$!
 
 # --- drive ------------------------------------------------------------------
-# The list caps at 60 columns, so the preview inner starts at column 63 and
-# runs to the right border. Cut columns 62..cw out of every line.
+# The list caps at 60 columns, so the separator sits at column 61 and the
+# preview starts at column 62. Cut columns 62..cw out of every line.
 REGION="$RUN/region"
 capture() { # capture <label> [ok-empty] [width]
   # Poll until the frame stops changing, capped at SETTLE. The preview live

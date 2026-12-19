@@ -1,30 +1,30 @@
-╭───────────────────────────────────────────────────── agent-
-│▌ 󰉖 …/vendor/mattgmak/agent-sesh.fuzzy-highlight           █
-│▌ 󰍪 /home/agent/NixConfig/vendor/mattgmak/agent-sesh.fuzz… █
-│                                                           █
-│▌ 󰘥  󰆍 golddef 󰯌 6.1 󰚩 pi                                  █
-│▌ 󰉖 …/vendor/mattgmak/agent-sesh.fuzzy-highlight           █
-│▌ 󰍪 /home/agent/NixConfig/vendor/mattgmak/agent-sesh.fuzz… █
-│                                                           █
-│▌ 󰘥  󰆍 golddef 󰯌 7.1 󰚩 pi                                  █
-│▌ 󰉖 …/vendor/mattgmak/agent-sesh.fuzzy-highlight           █
-│▌ 󰍪 /home/agent/NixConfig/vendor/mattgmak/agent-sesh.fuzz… █
-│                                                           █
-│▌ 󰘥  󰆍 golddef 󰯌 8.1 󰚩 pi                                  █
-│▌ 󰉖 …/vendor/mattgmak/agent-sesh.fuzzy-highlight           █
-│▌ 󰍪 /home/agent/NixConfig/vendor/mattgmak/agent-sesh.fuzz… █
-│                                                           █
-│▌ 󰘥   golden-epsilon 󰆍 gold 󰯌 5.5 󰚩 pi 󰧑 opus             █
-│▌ 󰘬 golden/epsilon 󰉖 …/drpom/mono/mono.golden-epsilon      █
-│▌ 󰍪 golden epsilon prompt                                  █
-│                                                           █
-│▌ 󰍷   golden-gamma 󰆍 gold 󰯌 3.3 󰚩 pi 󰧑 sonnet             █
-│▌ 󰘬 golden/gamma 󰉖 …/drpom/mono/mono.golden-gamma          █
-│▌ 󰍪 golden gamma prompt                                    █
-│                                                           █
-│▌    golden-delta 󰆍 gold 󰯌 4.4 󰚩 pi 󰧑 sonnet             █
-│▌ 󰘬 golden/delta 󰉖 …/drpom/mono/mono.golden-delta          █
-│▌ 󰍪 golden delta prompt                                    █
-│                                                            
-│  >                                                         
-╰────────────────────────────────────────────────────────────
+                                                           █│
+▌ 󰘥  󰆍 golddef 󰯌 8.1 󰚩 pi                                  █│
+▌ 󰉖 …/vendor/mattgmak/agent-sesh.fuzzy-highlight           █│
+▌ 󰍪 /home/agent/NixConfig/vendor/mattgmak/agent-sesh.fuzz… █│
+                                                           █│
+▌ 󰘥  󰆍 gold 󰯌 6.1 󰚩 pi                                     █│
+▌ 󰉖 …/vendor/mattgmak/agent-sesh.fuzzy-highlight           █│
+▌ 󰍪 /home/agent/NixConfig/vendor/mattgmak/agent-sesh.fuzz… █│
+                                                           █│
+▌ 󰘥  󰆍 gold 󰯌 7.1 󰚩 pi                                     █│
+▌ 󰉖 …/vendor/mattgmak/agent-sesh.fuzzy-highlight           █│
+▌ 󰍪 /home/agent/NixConfig/vendor/mattgmak/agent-sesh.fuzz… █│
+                                                           █│
+▌ 󰘥  󰆍 gold 󰯌 8.1 󰚩 pi                                     █│
+▌ 󰉖 …/vendor/mattgmak/agent-sesh.fuzzy-highlight           █│
+▌ 󰍪 /home/agent/NixConfig/vendor/mattgmak/agent-sesh.fuzz… █│
+                                                           █│
+▌ 󰘥   golden-epsilon 󰆍 gold 󰯌 5.5 󰚩 pi 󰧑 opus             █│
+▌ 󰘬 golden/epsilon 󰉖 …/drpom/mono/mono.golden-epsilon      █│
+▌ 󰍪 golden epsilon prompt                                  █│
+                                                           █│
+▌ 󰍷   golden-gamma 󰆍 gold 󰯌 3.3 󰚩 pi 󰧑 sonnet             █│
+▌ 󰘬 golden/gamma 󰉖 …/drpom/mono/mono.golden-gamma          █│
+▌ 󰍪 golden gamma prompt                                    █│
+                                                           █│
+▌    golden-delta 󰆍 gold 󰯌 4.4 󰚩 pi 󰧑 sonnet             █│
+▌ 󰘬 golden/delta 󰉖 …/drpom/mono/mono.golden-delta          █│
+▌ 󰍪 golden delta prompt                                    █│
+                                                            │
+  >                                                         │

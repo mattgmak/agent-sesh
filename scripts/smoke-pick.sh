@@ -221,9 +221,8 @@ for size in $SIZES; do
     fail "$size row text garbled"
   fi
 
-  # The filter prompt is the last row inside the frame; Go draws no help
-  # line above it.
-  tail -2 "$CAPTURE" | head -1 | grep -q '^ *│.*>' \
+  # The filter prompt is the last row; Go draws no help line above it.
+  tail -1 "$PLAIN" | grep -q '^ *>' \
     && pass "$size filter row" \
     || fail "$size filter row"
   "$TMOUX_BIN" -L "$TMOUX_SOCKET" kill-session -t "$SESSION" 2>/dev/null

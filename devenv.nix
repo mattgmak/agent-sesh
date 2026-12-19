@@ -119,7 +119,8 @@
       echo "=== tui-preview-exact ==="
       sh scripts/tui-preview-exact.sh
       BIN="''${AGENT_SESH_BIN_DIR:-/tmp/agent-sesh/bin}/agent-sesh-go" \
-        PREVIEW_COL=63 PREVIEW_W=137 sh scripts/tui-preview-exact.sh
+        PREVIEW_COL=63 PREVIEW_W=137 PREVIEW_ROW=2 PREVIEW_H=48 \
+        sh scripts/tui-preview-exact.sh
       echo "ok"
 
       echo "All checks passed."

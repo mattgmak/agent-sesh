@@ -16,7 +16,6 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use crossterm::execute;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use ratatui::backend::CrosstermBackend;
-use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -1369,18 +1368,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if width == 0 || height == 0 {
         return;
     }
-    // The rounded purple frame the fzf path draws natively keeps both modes
-    // on one chrome. Tiny terminals drop it so the list still fits.
-    let framed = area.width >= 6 && area.height >= 4;
-    let inner = if framed {
-        Rect::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2)
-    } else {
-        area
-    };
+    // The picker fills the terminal area. It draws no outer frame.
     // The footer owns a row under the list and Go reserves `footerLines` rows
     // for that chrome plus the two blank rows above it. Mirror `visibleCount`
     // so both pickers size the rail from one number.
-    let visible = (inner.height as usize).saturating_sub(2).max(1);
+    let visible = (area.height as usize).saturating_sub(2).max(1);
     let cols = preview_cols(width);
     let split = split_active(width, height as u16, app.sessions.len()) && cols > 0;
     let list_width = if split { content_width(width) } else { width };
@@ -1388,7 +1380,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let mut rows = list_frame_rows(app, visible, list_width);
     // Go reserves `footerLines` rows under the list and keeps the footer on
     // the last inner row, so pad the gap instead of closing it up.
-    while rows.len() + 1 < inner.height as usize {
+    while rows.len() + 1 < area.height as usize {
         rows.push(Line::from(""));
     }
     rows.push(footer_line(app));
@@ -1398,75 +1390,18 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
     }
     for (index, line) in rows.into_iter().enumerate() {
-        let y = inner.y + index as u16;
-        if y >= inner.y + inner.height {
+        let y = area.y + index as u16;
+        if y >= area.y + area.height {
             break;
         }
         Widget::render(
             LineCell { line },
-            Rect::new(inner.x, y, inner.width, 1),
+            Rect::new(area.x, y, area.width, 1),
             frame.buffer_mut(),
         );
     }
     if split {
-        draw_preview(frame, app, inner, list_width, cols);
-    }
-    if framed {
-        draw_outer_frame(frame.buffer_mut(), area);
-    }
-}
-
-/// Paint the rounded purple frame with the `agent-sesh` label, mirroring the
-/// fzf `--border rounded --border-label` chrome.
-fn draw_outer_frame(buf: &mut Buffer, area: Rect) {
-    // fzf draws its border in 59 and its label in 145; match both so the
-    // native frame and the fzf chrome share one look.
-    let style = Style::new().fg(Color::Indexed(59));
-    let label_style = Style::new().fg(Color::Indexed(145));
-    let inner = area.width.saturating_sub(2) as usize;
-    let label = " agent-sesh ";
-    let label_len = label.chars().count();
-    // fzf centers the label in the top border; mirror that.
-    let left = inner.saturating_sub(label_len) / 2;
-    let right = inner.saturating_sub(label_len).saturating_sub(left);
-    let top: Vec<(char, Style)> = "╭"
-        .chars()
-        .map(|c| (c, style))
-        .chain("─".repeat(left).chars().map(|c| (c, style)))
-        .chain(label.chars().map(|c| (c, label_style)))
-        .chain("─".repeat(right).chars().map(|c| (c, style)))
-        .chain("╮".chars().map(|c| (c, style)))
-        .collect();
-    for (offset, (ch, cell_style)) in top.into_iter().enumerate() {
-        let mut cell = ratatui::buffer::Cell::from(ch);
-        cell.set_style(cell_style);
-        if let Some(slot) = buf.cell_mut((area.x + offset as u16, area.y)) {
-            *slot = cell;
-        }
-    }
-    let bottom: Vec<(char, Style)> = "╰"
-        .chars()
-        .map(|c| (c, style))
-        .chain("─".repeat(inner).chars().map(|c| (c, style)))
-        .chain("╯".chars().map(|c| (c, style)))
-        .collect();
-    for (offset, (ch, cell_style)) in bottom.into_iter().enumerate() {
-        let mut cell = ratatui::buffer::Cell::from(ch);
-        cell.set_style(cell_style);
-        if let Some(slot) = buf.cell_mut((area.x + offset as u16, area.y + area.height - 1)) {
-            *slot = cell;
-        }
-    }
-    let side = area.height.saturating_sub(2);
-    for offset in 0..side {
-        let y = area.y + 1 + offset;
-        for x in [area.x, area.x + area.width - 1] {
-            if let Some(slot) = buf.cell_mut((x, y)) {
-                let mut cell = ratatui::buffer::Cell::from('│');
-                cell.set_style(style);
-                *slot = cell;
-            }
-        }
+        draw_preview(frame, app, area, list_width, cols);
     }
 }
 
@@ -1829,10 +1764,8 @@ fn trim_line_end(line: &str) -> String {
 fn preview_inner_size(app: &App) -> (usize, usize) {
     let (w, h) = app.size;
     let width = layout_width(w) as usize;
-    let height = layout_height(h) as usize;
-    let framed = w >= 6 && h >= 4;
-    let inner_w_px = if framed { w as usize - 2 } else { w as usize };
-    let inner_h_px = if framed { h as usize - 2 } else { h as usize };
+    let inner_w_px = w as usize;
+    let inner_h_px = h as usize;
     let cols = preview_cols(width);
     if cols == 0 {
         return (1, inner_h_px.max(1));
@@ -2516,6 +2449,8 @@ mod tests {
             .collect();
         assert!(text.contains("fuzzy"), "{text}");
         assert!(text.contains(GUTTER));
+        assert!(!text.contains('╭'), "{text}");
+        assert!(!text.contains('╰'), "{text}");
     }
 
     /// The list column follows the terminal width until Go's `maxListWidth`
@@ -2528,29 +2463,21 @@ mod tests {
         let mid = screen(&mut app, 120, 30);
         let wide = screen(&mut app, 230, 30);
         assert_ne!(narrow, mid, "the list column must grow with the width");
-        // The frame border and the preview scale with the terminal, so
-        // compare only the list column of the body rows.
+        // The preview scales with the terminal, so compare only the list
+        // column and its separator.
         let body = |rows: &[String]| -> Vec<String> {
             rows.iter().map(|r| r.chars().take(61).collect()).collect()
         };
-        assert_eq!(
-            body(&mid[1..mid.len() - 1]),
-            body(&wide[1..wide.len() - 1]),
-            "both clamp at maxListWidth 60"
-        );
+        assert_eq!(body(&mid), body(&wide), "both clamp at maxListWidth 60");
         for rows in [&mid, &wide] {
             let rail = rows
                 .iter()
                 .position(|row| row.contains('█'))
                 .expect("no scroll rail");
-            // The outer frame owns column 0 and the last one, so measure the
-            // rail inside the framed body.
-            let chars: Vec<char> = rows[rail].chars().collect();
-            let body: String = chars[1..chars.len() - 1].iter().collect();
-            let column = body
+            let column = rows[rail]
                 .chars()
                 .position(|c| c == '█')
-                .expect("no rail in body");
+                .expect("no rail in row");
             assert_eq!(column, 59, "{}", rows[rail]);
         }
     }
@@ -2570,12 +2497,9 @@ mod tests {
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         let after = rows_of(&terminal, 120, 30);
         assert_ne!(before, after, "the preview must change");
-        // Column 61 is the rail and column 62 the preview separator, so the
-        // list and the rail end at 61.
+        // The list and the separator run to column 61. The preview starts at
+        // column 62.
         for (i, (b, a)) in before.iter().zip(&after).enumerate() {
-            if i == 0 || i + 1 == before.len() {
-                continue;
-            }
             assert_eq!(
                 b.chars().take(61).collect::<String>(),
                 a.chars().take(61).collect::<String>(),
@@ -2864,7 +2788,7 @@ mod tests {
                 idx / 120
             );
             let x = idx % 120;
-            if x == 1 {
+            if x == 0 {
                 if *bg == 15 {
                     selected += 1;
                 } else if mods & (1 << 6) != 0 {
@@ -2876,7 +2800,7 @@ mod tests {
         assert!(dimmed >= 1, "the deselected gutter lost its dim marker");
     }
 
-    /// Draw one frame and report, per row, the gutter cell at column 1:
+    /// Draw one frame and report, per row, the gutter cell at column 0:
     /// its selected background and its dim modifier.
     fn gutter_cells(
         app: &mut App,
@@ -2887,7 +2811,7 @@ mod tests {
         let buf = terminal.backend().buffer().clone();
         (0..height)
             .map(|y| {
-                let cell = &buf[(1, y)];
+                let cell = &buf[(0, y)];
                 (
                     cell.bg == Color::Indexed(15),
                     cell.modifier.contains(Modifier::DIM),

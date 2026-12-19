@@ -355,9 +355,9 @@ for case_name in $CASES; do
     plain "$RUN/$case_name.go.$phase.raw" "$RUN/$case_name.go.$phase.txt"
     plain "$RUN/$case_name.rust.$phase.raw" "$RUN/$case_name.rust.$phase.txt"
   done
-  # Gate the list column only (columns 1-61, the rail included). The preview
-  # pane lands async after load and its scroll jump makes the full frame
-  # flaky between runs.
+  # Gate the list column only (columns 1-61, the rail and separator included).
+  # The preview pane lands async after load and its scroll jump makes the full
+  # frame flaky between runs.
   for tag in rust go; do
     cut -c1-61 "$RUN/$case_name.$tag.idle.txt" >"$RUN/$case_name.$tag.idle.list.txt"
   done
@@ -376,7 +376,7 @@ for case_name in $CASES; do
   rail_rows() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" | grep -c "$rail_glyph$rail_sep"; }
   rail_glyph_rows() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$1" | grep -c "$rail_glyph"; }
   case_height=${case_name#*x}
-  want_rail=$((case_height - 4))
+  want_rail=$((case_height - 2))
   rust_rail=$(rail_rows "$RUN/$case_name.rust.idle.txt")
   go_rail=$(rail_rows "$RUN/$case_name.go.idle.txt")
   if [ "$rust_rail" = "$want_rail" ]; then
@@ -394,14 +394,13 @@ for case_name in $CASES; do
     FAILED=$((FAILED + 1))
     printf '  FAIL  %s rail glyph got=%s want=%s solid blocks\n' "$case_name" "$rust_glyph" "$want_rail"
   fi
-  # Both pickers own `visibleCount` rows and the rail fills them, so the two
-  # rail counts must match. The Go body no longer overflows the pane, so tea
-  # drops no rail row.
-  if [ $((rust_rail - go_rail)) -eq 0 ]; then
+  # The Rust picker draws no outer frame, so it owns two more rail rows than
+  # the framed Go picker. The Go body does not overflow the pane.
+  if [ $((rust_rail - go_rail)) -eq 2 ]; then
     pass "$case_name rail parity"
   else
     FAILED=$((FAILED + 1))
-    printf '  FAIL  %s rail parity go=%s rust=%s want rust = go\n' "$case_name" "$go_rail" "$rust_rail"
+    printf '  FAIL  %s rail parity go=%s rust=%s want rust = go + 2\n' "$case_name" "$go_rail" "$rust_rail"
   fi
   # Rail column gate: the rail owns one column between the list and the
   # preview. Both binaries must paint the same glyph and the same SGR there.
@@ -439,7 +438,8 @@ for case_name in $CASES; do
   }
   rc=$(rail_col "$RUN/$case_name.rust.idle.txt")
   gc=$(rail_col "$RUN/$case_name.go.idle.txt")
-  if [ -n "$rc" ] && [ "$rc" = "$gc" ]; then
+  # The unframed Rust list starts one column left of the framed Go list.
+  if [ -n "$rc" ] && [ -n "$gc" ] && [ "$rc" = "$((gc - 1))" ]; then
     pass "$case_name rail column ($rc)"
   else
     FAILED=$((FAILED + 1))
