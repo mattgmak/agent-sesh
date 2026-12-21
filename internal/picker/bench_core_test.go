@@ -257,7 +257,7 @@ func init() {
 
 	coreRegister("layout/scroll_rail", func(int) uint64 {
 		var sum int
-		for _, cell := range scrollRail(make([]registry.Status, 300), 300, 30, 7, 0, 40, 3) {
+		for _, cell := range scrollRail(300, 30, 7, 0, 40, 3) {
 			sum += len(cell)
 		}
 		return uint64(sum)

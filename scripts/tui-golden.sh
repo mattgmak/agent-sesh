@@ -453,13 +453,10 @@ for case_name in $CASES; do
     FAILED=$((FAILED + 1))
     printf '  FAIL  %s rail sgr\n        rust: %s\n        go:   %s\n' "$case_name" "$rs" "$gs"
   fi
-  # Rail hue gate. The status hue owns the thumb rows only, so a pad row and a
-  # track row stay grey 8 dim. The gate compares every rail row against the
-  # colour that row must carry: a track row must be grey 8, and a thumb row
-  # must carry the hue of the gutter cell on the same row, because the gutter
-  # names the status of the row the rail row covers. Intensity alone would
-  # pass a rail whose hue survives at one uniform intensity, which is the leak
-  # this gate exists for. A thumb that swallows the rail fails on run length.
+  # Rail hue gate. The rail uses one fixed grey 8 hue: thumb rows bold,
+  # track and padding rows dim. Entry status must never change the rail
+  # colour. A row with no intensity bit is a leak. A rail row whose hue is
+  # not grey 8 is a leak. A thumb that swallows the rail fails on run length.
   rail_row_sgr() {
     awk -v g="$rail_glyph" '
       BEGIN { esc = sprintf("%c", 27) }
@@ -507,7 +504,7 @@ for case_name in $CASES; do
         }
       }' "$1"
   }
-  # Prints plain track leaked thumb hued long. Bold means thumb, dim without
+  # Prints plain track leaked thumb long. Bold means thumb, dim without
   # bold means track or pad. One awk per pass, no pipeline: a pipeline inside a
   # command substitution deadlocks dash, because the subshell keeps the write
   # end of the pipe open and the reader never sees EOF.
@@ -533,35 +530,35 @@ for case_name in $CASES; do
         return 0
       }
       {
-        gh = hue($2); run = $3
+        run = $3
         b = bold(run); d = dim(run); h = hue(run)
         if (!b && !d) { plain++; seq = 0; next }
         if (b) {
           thumb++; seq++
           if (seq > long) long = seq
-          if (gh != "" && h != gh) hued++
+          if (h != grey) leaked++
           next
         }
         track++; seq = 0
         if (h != grey) leaked++
       }
-      END { printf "%d %d %d %d %d %d\n", plain + 0, track + 0, leaked + 0, thumb + 0, hued + 0, long + 0 }
+      END { printf "%d %d %d %d %d\n", plain + 0, track + 0, leaked + 0, thumb + 0, long + 0 }
     ' "$RUN/rail_rows.txt"
   }
-  # A row with no intensity bit is the leak. A row whose hue differs from the
-  # hue its own gutter names is the leak. A thumb run longer than the row
-  # height of one entry is the leak.
-  read -r g_plain g_track g_leaked g_thumb g_hued g_long <<EOF
+  # A row with no intensity bit is the leak. A row whose hue is not fixed
+  # grey 8 is the leak. A thumb run longer than one entry row height is the
+  # leak.
+  read -r g_plain g_track g_leaked g_thumb g_long <<EOF
 $(rail_hue_gate "$RUN/$case_name.rust.idle.raw")
 EOF
   g_first=$(rail_row_sgr "$RUN/$case_name.rust.idle.raw" | head -1)
-  if [ "$g_plain" = 0 ] && [ "$g_leaked" = 0 ] && [ "$g_hued" = 0 ] && \
+  if [ "$g_plain" = 0 ] && [ "$g_leaked" = 0 ] && \
      [ "$g_thumb" -gt 0 ] && [ "$g_long" -le "$RAIL_THUMB_MAX" ]; then
     pass "$case_name rail hue (track=$g_track thumb=$g_thumb longest=$g_long)"
   else
     FAILED=$((FAILED + 1))
-    printf '  FAIL  %s rail hue plain=%s leaked=%s track=%s thumb=%s hued=%s long=%s first=%s\n' \
-      "$case_name" "$g_plain" "$g_leaked" "$g_track" "$g_thumb" "$g_hued" "$g_long" "$g_first"
+    printf '  FAIL  %s rail hue plain=%s leaked=%s track=%s thumb=%s long=%s first=%s\n' \
+      "$case_name" "$g_plain" "$g_leaked" "$g_track" "$g_thumb" "$g_long" "$g_first"
   fi
   # Goldens come from the Rust run: the Go tea runtime drops the top frame
   # row when the view is one row taller than the window, so the Go capture

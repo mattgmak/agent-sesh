@@ -159,17 +159,16 @@ type listRenderOpts struct {
 	scrollRail bool
 }
 
-// Rail glyphs: one solid block per row. The thumb rows carry the status hue
-// bold and the track rows stay grey dim, so the hue owns only the rows the
-// thumb owns. A block fills the whole cell, so the rail reads as one bar and
-// not as a hair.
+// Rail glyphs: one solid block per row. The thumb rows carry fixed grey
+// bold and the track rows stay the same grey dim. A block fills the whole
+// cell, so the rail reads as one bar and not as a hair.
 const (
 	railTrackGlyph = "█"
 	railThumbGlyph = "█"
 )
 
-// railTrackHue is the grey the track and the padding rows use. The row
-// status hue must not bleed onto a rail row the thumb does not own.
+// railTrackHue is the fixed grey the thumb, track and padding rows use.
+// Entry status never enters the rail.
 const railTrackHue = 8
 
 // railGeometry returns the thumb height and its first rail row.
@@ -177,8 +176,7 @@ const railTrackHue = 8
 // The thumb marks the entry the cursor selects. Its height is that entry's
 // row height and its rail row is the cursor row shifted by the window top.
 // A thumb sized by the visible fraction swallows the whole rail as soon as
-// the list fits the window, and then the status hue owns every rail row
-// instead of one segment. `total` sizes the fallback thumb when the cursor
+// the list fits the window. `total` sizes the fallback thumb when the cursor
 // owns no row.
 func railGeometry(total, visible, top, cursorRow, cursorRows int) (thumb, start int) {
 	if visible < 1 {
@@ -209,26 +207,17 @@ func railGeometry(total, visible, top, cursorRow, cursorRows int) (thumb, start 
 
 // scrollRail renders the scrollbar column. `cursorRow` and `cursorRows` name
 // the row range of the entry the cursor selects.
-func scrollRail(rowStatuses []registry.Status, total, visible, top, padTop, cursorRow, cursorRows int) []string {
+func scrollRail(total, visible, top, padTop, cursorRow, cursorRows int) []string {
 	if visible < 1 {
 		return nil
 	}
-	thumb, start := railGeometry(total, visible, top, cursorRow, cursorRows)
+	thumb, start := railGeometry(total, visible, top, cursorRow+padTop, cursorRows)
 	rail := make([]string, visible)
 	for i := range rail {
-		// A padding row owns no list row, so it keeps the idle hue and the
-		// status hue never reaches it.
-		status := registry.StatusIdle
-		if i >= padTop {
-			idx := top + i - padTop
-			if idx >= 0 && idx < len(rowStatuses) {
-				status = rowStatuses[idx]
-			}
-		}
 		if i >= start && i < start+thumb {
-			rail[i] = railCell(status, true)
+			rail[i] = railCell(true)
 		} else {
-			rail[i] = railCell(status, false)
+			rail[i] = railCell(false)
 		}
 	}
 	return rail
@@ -347,7 +336,6 @@ func renderListFrame(
 
 	blocks := make([]entryBlock, len(renderItems))
 	allRows := make([]string, 0, len(renderItems)*3)
-	rowStatuses := make([]registry.Status, 0, len(renderItems)*3)
 	rowStarts := make([]int, len(renderItems))
 
 	for i := len(renderItems) - 1; i >= 0; i-- {
@@ -370,17 +358,10 @@ func renderListFrame(
 		rowStarts[i] = len(allRows)
 		blocks[i] = entryBlock{itemIndex: renderLo + i, lines: styled}
 		allRows = append(allRows, styled...)
-		for range styled {
-			rowStatuses = append(rowStatuses, item.DisplayStatus())
-		}
 		if i > 0 {
 			allRows = append(allRows, "")
-			rowStatuses = append(rowStatuses, registry.StatusIdle)
 		}
 	}
-	// rowStatuses stays in allRows order. The loop above runs bottom-up, but
-	// it appends to both slices in the same order, so a flip here would put
-	// the status of the mirrored row on the rail row.
 
 	if len(allRows) == 0 {
 		return strings.Repeat("\n", visible-1)
@@ -422,7 +403,7 @@ func renderListFrame(
 		lines = lines[:visible]
 	}
 	if opts.scrollRail && lineWidth > 1 {
-		rail := scrollRail(rowStatuses, len(allRows), visible, start, padTop,
+		rail := scrollRail(len(allRows), visible, start, padTop,
 			cursorStart, cursorEnd-cursorStart)
 		for i := range lines {
 			pad := lineWidth - 1 - StringWidth(lines[i])

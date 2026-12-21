@@ -1,7 +1,6 @@
 package picker
 
 import (
-	"image/color"
 	"os"
 	"strings"
 
@@ -41,13 +40,11 @@ var (
 	outerFrameLabelStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("145"))
 )
 
-// railRowStyle paints one scroll-rail row. The thumb row carries that row's
-// status hue bold. The track row starts from a fresh style, never from
-// statusLabelStyle: that map sets bold on every non-idle status, and the
-// inherited bold would make the faint track read as heavy as the thumb.
-func railRowStyle(status registry.Status, thumb bool) lipgloss.Style {
+// railRowStyle paints one scroll-rail row. The rail uses one fixed grey hue
+// independent of entry status: thumb rows bold, track and pad rows faint.
+func railRowStyle(thumb bool) lipgloss.Style {
 	if thumb {
-		return lipgloss.NewStyle().Foreground(railHue(status)).Bold(true)
+		return lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(railTrackHue)).Bold(true)
 	}
 	return lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(railTrackHue)).Faint(true)
 }
@@ -61,29 +58,12 @@ const railReset = "\x1b[0m"
 // railCell paints one scroll-rail cell. The reset in front stops the entry
 // attributes from bleeding in, and the reset lipgloss appends stops the rail
 // style from bleeding out into the preview separator.
-func railCell(status registry.Status, thumb bool) string {
+func railCell(thumb bool) string {
 	glyph := railTrackGlyph
 	if thumb {
 		glyph = railThumbGlyph
 	}
-	return railReset + railRowStyle(status, thumb).Render(glyph)
-}
-
-// railHue maps a status to the rail thumb hue. Same table as
-// statusLabelStyles, minus the intensity.
-func railHue(status registry.Status) color.Color {
-	switch status {
-	case registry.StatusHalted:
-		return lipgloss.ANSIColor(1)
-	case registry.StatusAwaitingInput:
-		return lipgloss.Color("220")
-	case registry.StatusUnknown:
-		return lipgloss.ANSIColor(6)
-	case registry.StatusIdle:
-		return lipgloss.ANSIColor(8)
-	default:
-		return lipgloss.ANSIColor(2)
-	}
+	return railReset + railRowStyle(thumb).Render(glyph)
 }
 
 func initTerminalColors() {

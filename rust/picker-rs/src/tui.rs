@@ -29,13 +29,13 @@ use crate::port::Profile;
 /// Nerd Font codepoints the Go picker uses in the footer and the gutter.
 const ICON_RENAME: &str = "\u{F0455}";
 const GUTTER: &str = "\u{258C}";
-// One solid block per row: the thumb rows carry the status hue bold and the
-// track rows stay grey dim, so the hue owns only the rows the thumb owns. A
-// block fills the whole cell, so the rail reads as one bar and not as a hair.
+// One solid block per row: the thumb rows carry fixed grey bold and the
+// track rows stay the same grey dim. A block fills the whole cell, so the
+// rail reads as one bar and not as a hair.
 const RAIL_THUMB: &str = "\u{2588}";
 const RAIL_TRACK: &str = "\u{2588}";
-/// Grey the track and the padding rows use. The row status hue must not
-/// bleed onto a rail row the thumb does not own.
+/// Fixed grey the thumb, track and padding rows use. Entry status must not
+/// change the rail colour.
 const RAIL_TRACK_HUE: u8 = 8;
 const PREVIEW_SEPARATOR: &str = "\u{2502}";
 
@@ -1149,7 +1149,6 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
         .max(1);
 
     let mut all_rows: Vec<Line<'static>> = Vec::new();
-    let mut row_statuses: Vec<String> = Vec::new();
     // Row range of every entry, indexed by its position in `app.visible`.
     let mut entry_rows: Vec<(usize, usize)> = Vec::new();
     let mut row_starts: Vec<usize> = Vec::new();
@@ -1178,17 +1177,11 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
             })
             .collect();
         entry_rows.push((all_rows.len(), lines.len()));
-        let row_count = lines.len();
         all_rows.extend(lines);
-        row_statuses.extend(std::iter::repeat_n(status, row_count));
         if index + 1 < total {
             all_rows.push(Line::from(""));
-            row_statuses.push("idle".to_string());
         }
     }
-    // row_statuses stays in all_rows order. The loop above runs bottom-up,
-    // but it appends to both slices in the same order, so a flip here would
-    // put the status of the mirrored row on the rail row.
     row_starts.clear();
     for (start, len) in &entry_rows {
         row_starts.push(*start);
@@ -1229,20 +1222,16 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
     }
     window.truncate(visible);
 
-    // The rail row for a window slot carries the status of that slot's row.
-    // Padding rows own no row, so they stay on the idle hue.
     let pad_top = visible.saturating_sub(end.saturating_sub(start));
     let cursor_row = entry_rows.get(app.cursor).map(|r| r.0).unwrap_or(0);
     let cursor_rows = entry_rows.get(app.cursor).map(|r| r.1).unwrap_or(0);
     let rail = scroll_rail(
-        &row_statuses,
         all_rows.len(),
         visible,
         start,
         pad_top,
         cursor_row,
         cursor_rows,
-        app.profile,
     );
     for (index, line) in window.iter_mut().enumerate() {
         let used = crate::width::str_width(line_text(line).as_str());
@@ -1262,8 +1251,7 @@ fn list_frame_rows(app: &App, visible: usize, line_width: usize) -> Vec<Line<'st
 /// The thumb marks the entry the cursor selects. Its height is that entry's
 /// row height and its rail row is the cursor row shifted by the window top.
 /// A thumb sized by the visible fraction swallows the whole rail as soon as
-/// the list fits the window, and then the status hue owns every rail row
-/// instead of one segment. `total` sizes the fallback thumb when the cursor
+/// the list fits the window. `total` sizes the fallback thumb when the cursor
 /// owns no row.
 fn rail_geometry(
     total: usize,
@@ -1286,54 +1274,33 @@ fn rail_geometry(
     (thumb, start)
 }
 
-/// Port of Go `scrollRail`: one block per row. The thumb rows carry the
-/// status hue bold. Track and padding rows stay grey dim, so the hue owns
-/// only the rows the thumb owns.
+/// Port of Go `scrollRail`: one block per row. The rail uses one fixed grey
+/// hue independent of entry status, bold for the thumb and dim for the track.
 ///
 /// Every row style sets an intensity bit, bold or dim. The crossterm backend
 /// diffs modifiers between cells and emits `NormalIntensity` on a change, so
 /// a bold neighbour cannot own a track cell. Go composes raw SGR instead and
 /// needs the reset `railCell` writes in front of the style.
 fn scroll_rail(
-    row_statuses: &[String],
     total: usize,
     visible: usize,
     top: usize,
     pad_top: usize,
     cursor_row: usize,
     cursor_rows: usize,
-    profile: Profile,
 ) -> Vec<(String, Style)> {
     if visible < 1 {
         return Vec::new();
     }
-    let _ = profile;
     // A short list pads the top of the frame. The thumb start must move down
-    // by `pad_top`, or the status hue lands on the rows above the cursor.
+    // by `pad_top`, or the thumb sits on the rows above the cursor.
     let (thumb, start) = rail_geometry(total, visible, top, cursor_row + pad_top, cursor_rows);
     (0..visible)
         .map(|i| {
-            // A padding row owns no list row, so it keeps the idle hue and
-            // the status hue never reaches it.
-            let status = if i >= pad_top {
-                let row = top + i - pad_top;
-                row_statuses.get(row).map(String::as_str).unwrap_or("idle")
-            } else {
-                "idle"
-            };
-            // The thumb carries the row status hue directly: working green,
-            // halted red, awaiting yellow, unknown cyan, idle grey.
-            let hue = match status {
-                "working" | "tool_call" | "subagents_running" | "bg_jobs_running" => 2,
-                "halted" => 1,
-                "awaiting_input" => 220,
-                "unknown" => 6,
-                _ => 8,
-            };
             let on = i >= start && i < start + thumb;
             if on {
                 let style = Style::new()
-                    .fg(Color::Indexed(hue))
+                    .fg(Color::Indexed(RAIL_TRACK_HUE))
                     .add_modifier(Modifier::BOLD);
                 (RAIL_THUMB.to_string(), style)
             } else {
@@ -2889,8 +2856,7 @@ mod tests {
     }
 
     /// A short list pads the top of the frame. The rail thumb must sit on the
-    /// selected entry rows, else the status hue bleeds on the rows above the
-    /// cursor.
+    /// selected entry rows. Every rail cell keeps the fixed grey hue.
     #[test]
     fn short_list_rail_thumb_marks_the_selected_entry() {
         let mut app = app_with_sessions();
@@ -2906,14 +2872,46 @@ mod tests {
                 selected.push(y);
             }
             let cell = &buf[(59, y)];
-            if cell.symbol() == RAIL_THUMB && cell.modifier.contains(Modifier::BOLD) {
-                thumb.push(y);
+            if cell.symbol() == RAIL_TRACK {
+                assert_eq!(cell.fg, Color::Indexed(RAIL_TRACK_HUE), "row {y}");
+                if cell.modifier.contains(Modifier::BOLD) {
+                    thumb.push(y);
+                }
             }
         }
         assert!(!selected.is_empty(), "no selected gutter");
         assert_eq!(thumb, selected, "thumb rows must match the selected entry");
-        for &y in &thumb {
-            assert_eq!(buf[(59, y)].fg, buf[(0, y)].fg, "row {y} hue");
+    }
+
+    /// The rail colour is independent of the selected entry's status. Change
+    /// the status and redraw on the same backend: every rail cell keeps the
+    /// same fixed grey style.
+    #[test]
+    fn draw_rail_style_ignores_selected_entry_status() {
+        let mut app = app_with_sessions();
+        app.cursor = 0;
+        let width = 120;
+        let height = 30;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let rail_of = |buf: &ratatui::buffer::Buffer| -> Vec<(String, Color, Modifier)> {
+            (0..height - 2)
+                .map(|y| {
+                    let cell = &buf[(59, y)];
+                    (cell.symbol().to_string(), cell.fg, cell.modifier)
+                })
+                .collect()
+        };
+        let baseline = rail_of(terminal.backend().buffer());
+        let selected = app.visible[app.cursor];
+        for status in ["idle", "halted", "awaiting_input", "unknown"] {
+            app.sessions[selected]["status"] = json!(status);
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            let after = rail_of(terminal.backend().buffer());
+            assert_eq!(baseline, after, "{status}");
+            for (_, fg, _) in &after {
+                assert_eq!(*fg, Color::Indexed(RAIL_TRACK_HUE), "{status}");
+            }
         }
     }
 }
@@ -3558,27 +3556,21 @@ mod smoke_garble {
 mod rail_tests {
     use super::*;
 
-    /// The rail hue owns only the thumb rows: track and padding rows stay
-    /// grey dim, and the thumb keeps one bold weight.
+    /// The rail uses one fixed grey hue: thumb rows bold, track and padding
+    /// rows dim. Status hues never enter the rail.
     #[test]
-    fn scroll_rail_hue_owns_thumb_only() {
-        let statuses = vec![
-            "idle".to_string(),
-            "idle".to_string(),
-            "working".to_string(),
-            "halted".to_string(),
-        ];
-        // The cursor selects the two rows at offset 2.
-        let rail = scroll_rail(&statuses, 4, 4, 0, 0, 2, 2, Profile::TrueColor);
+    fn scroll_rail_uses_fixed_rail_hue() {
+        let rail = scroll_rail(4, 4, 0, 0, 2, 2);
         assert_eq!(rail.len(), 4);
+        for row in &rail {
+            assert_eq!(row.1.fg, Some(Color::Indexed(RAIL_TRACK_HUE)), "{row:?}");
+        }
         for row in [&rail[0], &rail[1]] {
-            assert_eq!(row.1.fg, Some(Color::Indexed(8)), "{row:?}");
             assert!(format!("{:?}", row.1).contains("dim()"), "{row:?}");
         }
-        assert_eq!(rail[2].1.fg, Some(Color::Indexed(2)));
-        assert!(format!("{:?}", rail[2].1).contains("bold()"));
-        assert_eq!(rail[3].1.fg, Some(Color::Indexed(1)));
-        assert!(format!("{:?}", rail[3].1).contains("bold()"));
+        for row in [&rail[2], &rail[3]] {
+            assert!(format!("{:?}", row.1).contains("bold()"), "{row:?}");
+        }
     }
 
     /// The thumb marks one entry, so its span stays small when the list grows
@@ -3599,8 +3591,7 @@ mod rail_tests {
     /// still read as a bar. Pin both.
     #[test]
     fn scroll_rail_glyphs_match_go() {
-        let statuses = vec!["working".to_string(), "idle".to_string()];
-        let rail = scroll_rail(&statuses, 6, 4, 0, 0, 1, 2, Profile::TrueColor);
+        let rail = scroll_rail(6, 4, 0, 0, 1, 2);
         assert_eq!(rail.len(), 4);
         for (i, row) in rail.iter().enumerate() {
             assert_eq!(row.0, RAIL_TRACK, "rail row {i} glyph");
@@ -3612,13 +3603,10 @@ mod rail_tests {
         }
     }
 
-    /// Padding rows above a short list own no row, so they stay a plain grey
-    /// track and never take a status hue.
+    /// Padding rows above a short list stay a plain grey track.
     #[test]
     fn scroll_rail_pad_rows_stay_track() {
-        let statuses = vec!["working".to_string(), "working".to_string()];
-        // Row 0 is the selected row in allRows. `pad_top` moves it to slot 3.
-        let rail = scroll_rail(&statuses, 2, 5, 0, 3, 0, 1, Profile::TrueColor);
+        let rail = scroll_rail(2, 5, 0, 3, 0, 1);
         assert_eq!(rail.len(), 5);
         for i in 0..3 {
             assert_eq!(
@@ -3628,27 +3616,23 @@ mod rail_tests {
             );
             assert!(format!("{:?}", rail[i].1).contains("dim()"), "pad {i}");
         }
-        assert_eq!(rail[3].1.fg, Some(Color::Indexed(2)));
+        assert_eq!(rail[3].1.fg, Some(Color::Indexed(RAIL_TRACK_HUE)));
         assert_eq!(rail[4].1.fg, Some(Color::Indexed(RAIL_TRACK_HUE)));
+        assert!(format!("{:?}", rail[3].1).contains("bold()"));
     }
 
     /// A short list pads the top of the frame. The thumb follows the
     /// selected entry into the padded slot instead of sitting `pad_top` rows
-    /// high with a neighbour's status hue.
+    /// high.
     #[test]
     fn rail_thumb_follows_pad_top_shift() {
-        let statuses = vec![
-            "idle".to_string(),
-            "halted".to_string(),
-            "working".to_string(),
-        ];
-        let rail = scroll_rail(&statuses, 3, 12, 0, 9, 2, 1, Profile::TrueColor);
+        let rail = scroll_rail(3, 12, 0, 9, 2, 1);
         assert_eq!(rail.len(), 12);
         for (i, row) in rail.iter().enumerate() {
             let thumb = format!("{:?}", row.1).contains("bold()");
             assert_eq!(thumb, i == 11, "rail row {i}: {row:?}");
         }
-        assert_eq!(rail[11].1.fg, Some(Color::Indexed(2)));
+        assert_eq!(rail[11].1.fg, Some(Color::Indexed(RAIL_TRACK_HUE)));
     }
 
     /// The rail cell must close any style the truncation left open, or the

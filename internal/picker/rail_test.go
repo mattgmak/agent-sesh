@@ -7,42 +7,38 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/compat"
 	"github.com/charmbracelet/colorprofile"
-	"github.com/mattgmak/agent-sesh/internal/registry"
 )
 
-// The rail hue owns only the thumb rows. Track and padding rows stay grey
-// dim, and the thumb keeps one bold weight, so both pickers draw the rail
-// at one thickness with one thumb span.
-func TestScrollRailHueOwnsThumbOnly(t *testing.T) {
+// The rail uses one fixed grey hue: thumb rows bold, track and padding rows
+// dim. Entry status never enters the rail.
+func TestScrollRailUsesFixedHue(t *testing.T) {
 	compat.Profile = colorprofile.ANSI256
 	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
-	statuses := []registry.Status{
-		registry.StatusIdle, registry.StatusIdle,
-		registry.StatusWorking, registry.StatusHalted,
-	}
-	// The cursor selects the two rows at offset 2, so the thumb owns those
-	// two rows and the rows above stay track.
-	rail := scrollRail(statuses, 4, 4, 0, 0, 2, 2)
+	// The cursor selects the two rows at offset 2.
+	rail := scrollRail(4, 4, 0, 0, 2, 2)
 	if len(rail) != 4 {
 		t.Fatalf("rail rows = %d, want 4", len(rail))
+	}
+	for i, row := range rail {
+		if !strings.Contains(row, "38;5;8") {
+			t.Errorf("rail row %d = %q, want fixed grey hue", i, row)
+		}
 	}
 	for i, row := range rail[:2] {
 		if !strings.Contains(row, "2;38;5;8") {
 			t.Errorf("track row %d = %q, want grey dim", i, row)
 		}
 	}
-	if !strings.Contains(rail[2], "1;38;5;2") {
-		t.Errorf("thumb row 2 = %q, want bold working hue", rail[2])
-	}
-	if !strings.Contains(rail[3], "1;38;5;1") {
-		t.Errorf("thumb row 3 = %q, want bold halted hue", rail[3])
+	for i, row := range rail[2:] {
+		if !strings.Contains(row, "1;38;5;8") {
+			t.Errorf("thumb row %d = %q, want grey bold", i+2, row)
+		}
 	}
 }
 
 // The thumb marks one entry, so its span stays small when the list grows and
 // when the window grows. A span sized by the visible fraction covers the
-// whole rail as soon as the list fits, and then the status hue owns every
-// rail row.
+// whole rail as soon as the list fits.
 func TestRailThumbStaysEntrySized(t *testing.T) {
 	for _, tc := range []struct {
 		total, visible, top int
@@ -61,14 +57,13 @@ func TestRailThumbStaysEntrySized(t *testing.T) {
 }
 
 // Both glyphs are the same solid block, so a track row and a thumb row differ
-// only in weight and hue. A rail that swapped the glyphs would still read as
-// one bar, so pin them. The block also fills the whole cell: a rail that fell
-// back to a thin bar would read as a hair and fail here.
+// only in weight. A rail that swapped the glyphs would still read as one bar,
+// so pin them. The block also fills the whole cell: a rail that fell back to a
+// thin bar would read as a hair and fail here.
 func TestScrollRailGlyphs(t *testing.T) {
 	compat.Profile = colorprofile.ANSI256
 	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
-	statuses := []registry.Status{registry.StatusWorking, registry.StatusIdle}
-	rail := scrollRail(statuses, 6, 4, 0, 0, 0, 1)
+	rail := scrollRail(6, 4, 0, 0, 0, 1)
 	if len(rail) != 4 {
 		t.Fatalf("rail rows = %d, want 4", len(rail))
 	}
@@ -86,8 +81,7 @@ func TestScrollRailGlyphs(t *testing.T) {
 func TestScrollRailThumbGlyph(t *testing.T) {
 	compat.Profile = colorprofile.ANSI256
 	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
-	statuses := []registry.Status{registry.StatusWorking, registry.StatusIdle}
-	rail := scrollRail(statuses, 6, 4, 0, 0, 1, 2)
+	rail := scrollRail(6, 4, 0, 0, 1, 2)
 	thumb, _ := railGeometry(6, 4, 0, 1, 2)
 	if thumb != 2 {
 		t.Fatalf("thumb = %d, want 2", thumb)
@@ -104,13 +98,11 @@ func TestScrollRailThumbGlyph(t *testing.T) {
 	}
 }
 
-// Padding rows above a short list own no row, so they stay a plain grey
-// track and never take a status hue.
+// Padding rows above a short list stay a plain grey track.
 func TestScrollRailPadRowsStayTrack(t *testing.T) {
 	compat.Profile = colorprofile.ANSI256
 	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
-	statuses := []registry.Status{registry.StatusWorking, registry.StatusWorking}
-	rail := scrollRail(statuses, 2, 5, 0, 3, 3, 1)
+	rail := scrollRail(2, 5, 0, 3, 0, 1)
 	if len(rail) != 5 {
 		t.Fatalf("rail rows = %d, want 5", len(rail))
 	}
@@ -122,8 +114,8 @@ func TestScrollRailPadRowsStayTrack(t *testing.T) {
 			t.Errorf("pad row %d glyph = %q, want %q", i, got, railTrackGlyph)
 		}
 	}
-	if !strings.Contains(rail[3], "1;38;5;2") {
-		t.Errorf("thumb row 3 = %q, want bold working hue", rail[3])
+	if !strings.Contains(rail[3], "1;38;5;8") {
+		t.Errorf("thumb row 3 = %q, want grey bold", rail[3])
 	}
 	if !strings.Contains(rail[4], "2;38;5;8") {
 		t.Errorf("row 4 = %q, want grey dim track", rail[4])
@@ -178,14 +170,14 @@ func TestRailCellResetsBeforeItWrites(t *testing.T) {
 	compat.Profile = colorprofile.ANSI256
 	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
 	for _, thumb := range []bool{true, false} {
-		cell := railCell(registry.StatusWorking, thumb)
+		cell := railCell(thumb)
 		if !strings.HasPrefix(cell, "\x1b[0m") {
 			t.Errorf("railCell(thumb=%t) = %q, want a leading reset", thumb, cell)
 		}
 		if !strings.HasSuffix(cell, "\x1b[0m") && !strings.HasSuffix(cell, "\x1b[m") {
 			t.Errorf("railCell(thumb=%t) = %q, want a trailing reset", thumb, cell)
 		}
-		want := "1;38;5;2"
+		want := "1;38;5;8"
 		if !thumb {
 			want = "2;38;5;8"
 		}
@@ -201,7 +193,7 @@ func TestRailCellDoesNotOwnNeighbourCells(t *testing.T) {
 	compat.Profile = colorprofile.ANSI256
 	t.Cleanup(func() { compat.Profile = colorprofile.Ascii })
 	bold := lipgloss.NewStyle().Bold(true).Render("entry")
-	line := bold + "  " + railCell(registry.StatusWorking, false)
+	line := bold + "  " + railCell(false)
 	head := line[:strings.Index(line, "\x1b[2;38;5;8")]
 	if !strings.HasSuffix(head, "\x1b[0m") {
 		t.Errorf("rail cell head = %q, want the entry reset before it", head)

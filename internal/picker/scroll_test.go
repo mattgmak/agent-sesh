@@ -42,7 +42,7 @@ func TestRailGeometry(t *testing.T) {
 }
 
 func TestScrollRailCells(t *testing.T) {
-	rail := scrollRail(make([]registry.Status, 100), 100, 5, 2, 0, 2, 1)
+	rail := scrollRail(100, 5, 2, 0, 2, 1)
 	if len(rail) != 5 {
 		t.Fatalf("rail height = %d, want 5", len(rail))
 	}
@@ -51,8 +51,8 @@ func TestScrollRailCells(t *testing.T) {
 			t.Fatalf("cell %d width = %d, want 1 (%q)", i, w, cell)
 		}
 	}
-	// Every row keeps the same thin glyph; the thumb rows carry the status
-	// hue bold and the track rows carry it faint.
+	// Every row keeps the same fixed grey glyph; the thumb rows are bold and
+	// the track rows faint.
 	thumb, _ := railGeometry(100, 5, 2, 2, 1)
 	bold, faint := 0, 0
 	for _, cell := range rail {
@@ -72,9 +72,8 @@ func TestScrollRailCells(t *testing.T) {
 		t.Fatalf("faint rows = %d, want %d", faint, 5-thumb)
 	}
 
-	// A list that fits the window still shows a thumb of one entry, so the
-	// status hue never owns the whole rail.
-	fits := scrollRail(make([]registry.Status, 3), 3, 5, 0, 0, 0, 1)
+	// A list that fits the window still shows a thumb of one entry.
+	fits := scrollRail(3, 5, 0, 0, 0, 1)
 	for i, cell := range fits {
 		want := "\x1b[2;"
 		if i == 0 {
@@ -84,7 +83,7 @@ func TestScrollRailCells(t *testing.T) {
 			t.Fatalf("rail row %d = %q, want the %s style", i, cell, want)
 		}
 	}
-	if scrollRail(make([]registry.Status, 10), 10, 0, 0, 0, 0, 1) != nil {
+	if scrollRail(10, 0, 0, 0, 0, 1) != nil {
 		t.Fatal("a zero-height window must have no rail")
 	}
 }
