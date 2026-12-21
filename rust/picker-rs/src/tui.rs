@@ -245,6 +245,8 @@ pub struct App {
     pub cursor: usize,
     pub top: usize,
     pub filter: String,
+    /// Byte offset of the query cursor on a grapheme boundary.
+    pub filter_cursor: usize,
     pub mode: Mode,
     pub rename: String,
     pub status_line: String,
@@ -272,6 +274,7 @@ impl App {
             cursor: 0,
             top: 0,
             filter: String::new(),
+            filter_cursor: 0,
             mode: Mode::Normal,
             rename: String::new(),
             status_line: String::new(),
@@ -312,6 +315,7 @@ impl App {
 
     /// Refilter and reset the scroll offset.
     pub fn reconcile(&mut self) {
+        self.filter_cursor = snap_filter_cursor(&self.filter, self.filter_cursor);
         self.visible =
             crate::fuzzy::filter(self.sessions.iter().map(|s| haystack(s)), &self.filter);
         self.clamp_cursor();
@@ -1313,19 +1317,37 @@ fn scroll_rail(
         .collect()
 }
 
-/// Go `footerView`: two spaces, the prompt, and the filter text.
+/// Go `footerView`: two spaces, the prompt, and the filter text with a
+/// visible cursor cell at `filter_cursor`.
 fn footer_line(app: &App) -> Line<'static> {
-    let prompt = if app.mode == Mode::Rename {
-        format!("{ICON_RENAME} ")
+    let (prompt, text, cursor) = if app.mode == Mode::Rename {
+        (
+            format!("{ICON_RENAME} "),
+            app.rename.as_str(),
+            app.rename.len(),
+        )
     } else {
-        "> ".to_string()
+        ("> ".to_string(), app.filter.as_str(), app.filter_cursor)
     };
-    let text = if app.mode == Mode::Rename {
-        app.rename.clone()
-    } else {
-        app.filter.clone()
-    };
-    Line::from(format!("  {prompt}{text}"))
+    let cursor = snap_filter_cursor(text, cursor);
+    let mut spans = vec![Span::raw(format!("  {prompt}"))];
+    let reverse = Style::new().add_modifier(Modifier::REVERSED);
+    let mut pending_cursor = true;
+    for (start, grapheme) in text.grapheme_indices(true) {
+        if crate::width::cluster_width(grapheme) == 0 {
+            continue;
+        }
+        if pending_cursor && start >= cursor {
+            spans.push(Span::styled(grapheme.to_string(), reverse));
+            pending_cursor = false;
+        } else {
+            spans.push(Span::raw(grapheme.to_string()));
+        }
+    }
+    if pending_cursor {
+        spans.push(Span::styled(" ", reverse));
+    }
+    Line::from(spans)
 }
 
 /// Draw one frame. Pure over `App`, so tests can drive it with a `TestBackend`.
@@ -1934,12 +1956,127 @@ fn event_loop(
     }
 }
 
+/// Snap a byte offset to a grapheme boundary inside `text`.
+fn snap_filter_cursor(text: &str, pos: usize) -> usize {
+    let pos = pos.min(text.len());
+    if pos == 0 || pos == text.len() {
+        return pos;
+    }
+    for (start, grapheme) in text.grapheme_indices(true) {
+        let end = start + grapheme.len();
+        if pos == start || pos == end {
+            return pos;
+        }
+        if pos > start && pos < end {
+            return start;
+        }
+    }
+    text.len()
+}
+
+/// Boundary of the grapheme before `pos`.
+fn prev_grapheme_boundary(text: &str, pos: usize) -> usize {
+    let mut previous = 0;
+    for (start, _) in text.grapheme_indices(true) {
+        if start >= pos {
+            break;
+        }
+        previous = start;
+    }
+    previous
+}
+
+/// Boundary of the grapheme after `pos`.
+fn next_grapheme_boundary(text: &str, pos: usize) -> usize {
+    for (start, grapheme) in text.grapheme_indices(true) {
+        let end = start + grapheme.len();
+        if end > pos {
+            return end;
+        }
+    }
+    text.len()
+}
+
+/// Grapheme immediately before `pos`, with its byte range.
+fn prev_grapheme<'a>(text: &'a str, pos: usize) -> Option<(usize, &'a str)> {
+    let mut found = None;
+    for (start, grapheme) in text.grapheme_indices(true) {
+        if start + grapheme.len() <= pos {
+            found = Some((start, grapheme));
+        } else {
+            break;
+        }
+    }
+    found
+}
+
+/// Grapheme starting at `pos`, with its end byte offset.
+fn next_grapheme<'a>(text: &'a str, pos: usize) -> Option<(usize, &'a str)> {
+    for (start, grapheme) in text.grapheme_indices(true) {
+        if start == pos {
+            return Some((start + grapheme.len(), grapheme));
+        }
+        if start > pos {
+            break;
+        }
+    }
+    None
+}
+
+fn grapheme_is_space(grapheme: &str) -> bool {
+    grapheme.chars().all(char::is_whitespace)
+}
+
+/// Readline `backward-word`: skip whitespace, then the previous word.
+fn word_left(text: &str, pos: usize) -> usize {
+    let mut at = snap_filter_cursor(text, pos);
+    while let Some((start, grapheme)) = prev_grapheme(text, at) {
+        if !grapheme_is_space(grapheme) {
+            break;
+        }
+        at = start;
+    }
+    while let Some((start, grapheme)) = prev_grapheme(text, at) {
+        if grapheme_is_space(grapheme) {
+            break;
+        }
+        at = start;
+    }
+    at
+}
+
+/// Readline `forward-word`: skip whitespace, then the next word.
+fn word_right(text: &str, pos: usize) -> usize {
+    let mut at = snap_filter_cursor(text, pos);
+    while let Some((end, grapheme)) = next_grapheme(text, at) {
+        if !grapheme_is_space(grapheme) {
+            break;
+        }
+        at = end;
+    }
+    while let Some((end, grapheme)) = next_grapheme(text, at) {
+        if grapheme_is_space(grapheme) {
+            break;
+        }
+        at = end;
+    }
+    at
+}
+
+fn edit_filter(app: &mut App, start: usize, end: usize, insert: &str) {
+    app.filter.replace_range(start..end, insert);
+    app.filter_cursor = snap_filter_cursor(&app.filter, start + insert.len());
+    app.reconcile();
+}
+
 /// Apply one key. Returns true when the picker is done.
 pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
     crate::perf::perf("key", &format!("{:?}", key.code));
     app.dirty = true;
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    let word_mod = ctrl || alt;
     match key.code {
         KeyCode::Char('c') if ctrl => {
             app.quitting = true;
@@ -1950,6 +2087,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                 app.rename.clear();
             } else if !app.filter.is_empty() {
                 app.filter.clear();
+                app.filter_cursor = 0;
                 app.reconcile();
             } else {
                 app.quitting = true;
@@ -1972,20 +2110,81 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         KeyCode::Char('X') if ctrl => app.kill_session(),
         KeyCode::Char('t') if ctrl => app.new_window(),
         KeyCode::Char('r') if ctrl => app.start_rename(),
-        KeyCode::Backspace => {
-            if app.mode == Mode::Rename {
+        _ if app.mode == Mode::Rename => match key.code {
+            KeyCode::Backspace => {
                 app.rename.pop();
-            } else {
-                app.filter.pop();
-                app.reconcile();
+            }
+            KeyCode::Char(c) => app.rename.push(c),
+            _ => {}
+        },
+        KeyCode::Backspace if word_mod => {
+            let start = word_left(&app.filter, app.filter_cursor);
+            if start < app.filter_cursor {
+                edit_filter(app, start, app.filter_cursor, "");
             }
         }
-        KeyCode::Char(c) if app.mode == Mode::Rename => app.rename.push(c),
+        KeyCode::Backspace => {
+            let start = prev_grapheme_boundary(&app.filter, app.filter_cursor);
+            if start < app.filter_cursor {
+                edit_filter(app, start, app.filter_cursor, "");
+            }
+        }
+        KeyCode::Delete if word_mod => {
+            let end = word_right(&app.filter, app.filter_cursor);
+            if end > app.filter_cursor {
+                edit_filter(app, app.filter_cursor, end, "");
+            }
+        }
+        KeyCode::Delete => {
+            let end = next_grapheme_boundary(&app.filter, app.filter_cursor);
+            if end > app.filter_cursor {
+                edit_filter(app, app.filter_cursor, end, "");
+            }
+        }
+        KeyCode::Left if word_mod => {
+            app.filter_cursor = word_left(&app.filter, app.filter_cursor);
+        }
+        KeyCode::Left => {
+            app.filter_cursor = prev_grapheme_boundary(&app.filter, app.filter_cursor);
+        }
+        KeyCode::Right if word_mod => {
+            app.filter_cursor = word_right(&app.filter, app.filter_cursor);
+        }
+        KeyCode::Right => {
+            app.filter_cursor = next_grapheme_boundary(&app.filter, app.filter_cursor);
+        }
+        KeyCode::Home => app.filter_cursor = 0,
+        KeyCode::End => app.filter_cursor = app.filter.len(),
+        KeyCode::Char('a') if ctrl => app.filter_cursor = 0,
+        KeyCode::Char('e') if ctrl => app.filter_cursor = app.filter.len(),
+        KeyCode::Char('b') if alt => {
+            app.filter_cursor = word_left(&app.filter, app.filter_cursor);
+        }
+        KeyCode::Char('f') if alt => {
+            app.filter_cursor = word_right(&app.filter, app.filter_cursor);
+        }
+        KeyCode::Char('w') if ctrl => {
+            let start = word_left(&app.filter, app.filter_cursor);
+            if start < app.filter_cursor {
+                edit_filter(app, start, app.filter_cursor, "");
+            }
+        }
+        KeyCode::Char('u') if ctrl => {
+            if app.filter_cursor > 0 {
+                edit_filter(app, 0, app.filter_cursor, "");
+            }
+        }
+        KeyCode::Char('k') if ctrl => {
+            let end = app.filter.len();
+            if app.filter_cursor < end {
+                edit_filter(app, app.filter_cursor, end, "");
+            }
+        }
         // Ctrl+char reaches the input as a rune too, like Bubble Tea KeyRunes.
         KeyCode::Char(c) => {
             if app.filter.chars().count() < 120 {
-                app.filter.push(c);
-                app.reconcile();
+                let at = app.filter_cursor;
+                edit_filter(app, at, at, &c.to_string());
             }
         }
         _ => {}
@@ -2042,6 +2241,7 @@ mod tests {
             cursor: 0,
             top: 0,
             filter: String::new(),
+            filter_cursor: 0,
             mode: Mode::Normal,
             rename: String::new(),
             status_line: String::new(),
@@ -2335,6 +2535,7 @@ mod tests {
             cursor: 0,
             top: 0,
             filter: String::new(),
+            filter_cursor: 0,
             mode: Mode::Normal,
             rename: String::new(),
             status_line: String::new(),
@@ -2387,6 +2588,134 @@ mod tests {
         assert!(app.quitting);
     }
 
+    fn press(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
+        handle_key(app, KeyEvent::new(code, modifiers));
+    }
+
+    fn query_app(filter: &str, cursor: usize) -> App {
+        let mut app = app_with_sessions();
+        app.filter = filter.to_string();
+        app.filter_cursor = cursor;
+        app.visible = (0..app.sessions.len()).collect();
+        app
+    }
+
+    #[test]
+    fn query_inserts_and_deletes_at_mid_string() {
+        let mut app = query_app("ac", 1);
+        press(&mut app, KeyCode::Char('b'), KeyModifiers::NONE);
+        assert_eq!(app.filter, "abc");
+        assert_eq!(app.filter_cursor, 2);
+        press(&mut app, KeyCode::Left, KeyModifiers::NONE);
+        assert_eq!(app.filter_cursor, 1);
+        press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
+        assert_eq!(app.filter, "bc");
+        assert_eq!(app.filter_cursor, 0);
+        press(&mut app, KeyCode::Right, KeyModifiers::NONE);
+        press(&mut app, KeyCode::Delete, KeyModifiers::NONE);
+        assert_eq!(app.filter, "b");
+        assert_eq!(app.filter_cursor, 1);
+    }
+
+    #[test]
+    fn query_ctrl_w_deletes_the_previous_word() {
+        let mut app = query_app("hello big world", 15);
+        press(&mut app, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(app.filter, "hello big ");
+        assert_eq!(app.filter_cursor, 10);
+        press(&mut app, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(app.filter, "hello ");
+        assert_eq!(app.filter_cursor, 6);
+    }
+
+    #[test]
+    fn query_word_motion_and_line_motion() {
+        let mut app = query_app("foo bar baz", 0);
+        press(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
+        assert_eq!(app.filter_cursor, 3);
+        press(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
+        assert_eq!(app.filter_cursor, 7);
+        press(&mut app, KeyCode::Left, KeyModifiers::CONTROL);
+        assert_eq!(app.filter_cursor, 4);
+        press(&mut app, KeyCode::Left, KeyModifiers::CONTROL);
+        assert_eq!(app.filter_cursor, 0);
+        press(&mut app, KeyCode::Char('f'), KeyModifiers::ALT);
+        assert_eq!(app.filter_cursor, 3);
+        press(&mut app, KeyCode::Char('b'), KeyModifiers::ALT);
+        assert_eq!(app.filter_cursor, 0);
+        press(&mut app, KeyCode::End, KeyModifiers::NONE);
+        assert_eq!(app.filter_cursor, app.filter.len());
+        press(&mut app, KeyCode::Home, KeyModifiers::NONE);
+        assert_eq!(app.filter_cursor, 0);
+        press(&mut app, KeyCode::Char('e'), KeyModifiers::CONTROL);
+        assert_eq!(app.filter_cursor, app.filter.len());
+        press(&mut app, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        assert_eq!(app.filter_cursor, 0);
+    }
+
+    #[test]
+    fn query_ctrl_u_and_ctrl_k_kill_line_sections() {
+        let mut app = query_app("abcdef", 3);
+        press(&mut app, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!(app.filter, "def");
+        assert_eq!(app.filter_cursor, 0);
+        let mut app = query_app("abcdef", 2);
+        press(&mut app, KeyCode::Char('k'), KeyModifiers::CONTROL);
+        assert_eq!(app.filter, "ab");
+        assert_eq!(app.filter_cursor, 2);
+    }
+
+    #[test]
+    fn query_edits_keep_grapheme_clusters_whole() {
+        let mut app = query_app("a中b", 5);
+        press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
+        assert_eq!(app.filter, "a中");
+        assert_eq!(app.filter_cursor, 4);
+        press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
+        assert_eq!(app.filter, "a");
+        assert_eq!(app.filter_cursor, 1);
+        let mut app = query_app("e\u{0301}x", 3);
+        press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
+        assert_eq!(app.filter, "x");
+        assert_eq!(app.filter_cursor, 0);
+        press(&mut app, KeyCode::Delete, KeyModifiers::NONE);
+        assert_eq!(app.filter, "");
+        assert_eq!(app.filter_cursor, 0);
+    }
+
+    fn footer_cell(app: &mut App, x: u16) -> (String, Modifier) {
+        let width = 80;
+        let height = 10;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, app)).unwrap();
+        let cell = &terminal.backend().buffer()[(x, height - 1)];
+        (cell.symbol().to_string(), cell.modifier)
+    }
+
+    #[test]
+    fn query_cursor_renders_at_mid_string_and_end() {
+        let mut app = query_app("abcd", 2);
+        let (symbol, modifier) = footer_cell(&mut app, 6);
+        assert_eq!(symbol, "c");
+        assert!(modifier.contains(Modifier::REVERSED));
+        let mut app = query_app("ab", 2);
+        let (symbol, modifier) = footer_cell(&mut app, 6);
+        assert_eq!(symbol, " ");
+        assert!(modifier.contains(Modifier::REVERSED));
+    }
+
+    #[test]
+    fn query_cursor_counts_display_columns_for_wide_and_zero_width() {
+        let mut app = query_app("a中b", 4);
+        let (symbol, modifier) = footer_cell(&mut app, 7);
+        assert_eq!(symbol, "b");
+        assert!(modifier.contains(Modifier::REVERSED));
+        let mut app = query_app("a\u{200B}b", 1);
+        let (symbol, modifier) = footer_cell(&mut app, 5);
+        assert_eq!(symbol, "b");
+        assert!(modifier.contains(Modifier::REVERSED));
+    }
+
     #[test]
     fn draw_renders_rows_and_footer_on_a_test_backend() {
         let mut app = App {
@@ -2395,6 +2724,7 @@ mod tests {
             cursor: 0,
             top: 0,
             filter: String::new(),
+            filter_cursor: 0,
             mode: Mode::Normal,
             rename: String::new(),
             status_line: String::new(),
@@ -3034,6 +3364,7 @@ mod schedule {
             cursor: 0,
             top: 0,
             filter: String::new(),
+            filter_cursor: 0,
             mode: Mode::Normal,
             rename: String::new(),
             status_line: String::new(),
