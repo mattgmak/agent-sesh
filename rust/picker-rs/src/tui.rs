@@ -3610,6 +3610,18 @@ mod rail_tests {
         assert_eq!(crate::port::truncate_ansi("plain", 999), "plain");
     }
 
+    /// A captured hyperlink is an OSC sequence with no SGR final. It must not
+    /// stall the truncate scan, and must count as zero width.
+    #[test]
+    fn truncate_ansi_skips_osc_and_never_stalls() {
+        let url = "0".repeat(170);
+        let line = format!("\x1b]8;;https://x.y/{url}\x1b\\link\x1b]8;;\x1b\\");
+        assert_eq!(crate::port::truncate_ansi(&line, 4), "link");
+        let open = format!("\x1b]8;;https://x.y/{url}");
+        assert_eq!(crate::port::truncate_ansi(&open, 4), "");
+        assert_eq!(crate::port::display_width(&line), 4);
+    }
+
     /// The thumb marks the entry the cursor selects: its height is that
     /// entry's row height and its rail row follows the cursor row. Go
     /// `railGeometry` pins these numbers.

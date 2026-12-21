@@ -663,10 +663,56 @@ pub(crate) fn truncate_ansi(line: &str, width: i64) -> String {
     if width < 1 {
         return String::new();
     }
-    if (line.len() as i64) <= width {
-        return ensure_ansi_reset(line.to_string());
+    if (line.len() as i64) <= width && !line.contains('\x1b') {
+        return line.to_string();
     }
     ensure_ansi_reset(ansi_truncate(line, width as usize))
+}
+
+/// Bytes of one escape sequence at the start of `rest`. An incomplete or
+/// malformed sequence consumes the rest or one byte, so callers always advance.
+fn ansi_sequence_len(rest: &str) -> usize {
+    let bytes = rest.as_bytes();
+    if bytes.len() < 2 {
+        return 1;
+    }
+    match bytes[1] {
+        b'[' => {
+            for (i, &b) in bytes.iter().enumerate().skip(2) {
+                if (0x40..=0x7e).contains(&b) {
+                    return i + 1;
+                }
+                if !(0x20..=0x3f).contains(&b) {
+                    return i;
+                }
+            }
+            bytes.len()
+        }
+        b']' | b'P' | b'X' | b'^' | b'_' => {
+            let mut i = 2;
+            while i < bytes.len() {
+                if bytes[i] == 0x07 {
+                    return i + 1;
+                }
+                if bytes[i] == 0x1b && bytes.get(i + 1) == Some(&b'\\') {
+                    return i + 2;
+                }
+                i += 1;
+            }
+            bytes.len()
+        }
+        _ => {
+            let mut i = 1;
+            while i < bytes.len() && (0x20..=0x2f).contains(&bytes[i]) {
+                i += 1;
+            }
+            if i < bytes.len() && (0x30..=0x7e).contains(&bytes[i]) {
+                i + 1
+            } else {
+                i
+            }
+        }
+    }
 }
 
 /// Port of Go `ensureResetSuffix`: close a style the cut left open. A line
@@ -687,15 +733,14 @@ fn ansi_truncate(line: &str, width: usize) -> String {
     let mut rest = line;
     while !rest.is_empty() {
         if rest.starts_with('\x1b') {
-            if let Some(end) = rest.find(['m', 'K', 'J', 'H', 'f', 'A', 'B', 'C', 'D']) {
-                let seq = &rest[..=end];
-                if seq.ends_with('m') {
-                    in_sgr = !seq.ends_with("\x1b[0m") && !seq.ends_with("\x1b[m");
-                    out.push_str(seq);
-                }
-                rest = &rest[end + 1..];
-                continue;
+            let len = ansi_sequence_len(rest);
+            let seq = &rest[..len];
+            if seq.starts_with("\x1b[") && seq.ends_with('m') {
+                in_sgr = !seq.ends_with("\x1b[0m") && !seq.ends_with("\x1b[m");
+                out.push_str(seq);
             }
+            rest = &rest[len..];
+            continue;
         }
         let run_end = rest.find('\x1b').unwrap_or(rest.len());
         let mut cut = false;
@@ -725,10 +770,9 @@ pub(crate) fn display_width(text: &str) -> i64 {
     let mut rest = text;
     while !rest.is_empty() {
         if rest.starts_with('\x1b') {
-            if let Some(end) = rest.find(['m', 'K', 'J', 'H', 'f', 'A', 'B', 'C', 'D']) {
-                rest = &rest[end + 1..];
-                continue;
-            }
+            let len = ansi_sequence_len(rest);
+            rest = &rest[len..];
+            continue;
         }
         let c = rest.chars().next().unwrap();
         width += char_width(c) as i64;
