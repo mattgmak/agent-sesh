@@ -1,8 +1,8 @@
-▌ 󰘥  󰆍 gold 󰯌 7.1 󰚩 pi                         █│pane-a-line 
+▌ 󰘥  󰆍 golddef 󰯌 7.1 󰚩 pi                      █│pane-a-line 
 ▌ 󰉖 …/vendor/mattgmak/agent-sesh.fuzzy-highli… █│pane-a-line 
 ▌ 󰍪 /home/agent/NixConfig/vendor/mattgmak/age… █│pane-a-line 
                                                █│pane-a-line 
-▌ 󰘥  󰆍 gold 󰯌 8.1 󰚩 pi                         █│pane-a-line 
+▌ 󰘥  󰆍 golddef 󰯌 8.1 󰚩 pi                      █│pane-a-line 
 ▌ 󰉖 …/vendor/mattgmak/agent-sesh.fuzzy-highli… █│pane-a-line 
 ▌ 󰍪 /home/agent/NixConfig/vendor/mattgmak/age… █│pane-a-line 
                                                █│pane-a-line 
