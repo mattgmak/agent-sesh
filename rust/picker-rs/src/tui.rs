@@ -1308,7 +1308,9 @@ fn scroll_rail(
         return Vec::new();
     }
     let _ = profile;
-    let (thumb, start) = rail_geometry(total, visible, top, cursor_row, cursor_rows);
+    // A short list pads the top of the frame. The thumb start must move down
+    // by `pad_top`, or the status hue lands on the rows above the cursor.
+    let (thumb, start) = rail_geometry(total, visible, top, cursor_row + pad_top, cursor_rows);
     (0..visible)
         .map(|i| {
             // A padding row owns no list row, so it keeps the idle hue and
@@ -2885,6 +2887,35 @@ mod tests {
             "the filtered selection sits on {text:?}"
         );
     }
+
+    /// A short list pads the top of the frame. The rail thumb must sit on the
+    /// selected entry rows, else the status hue bleeds on the rows above the
+    /// cursor.
+    #[test]
+    fn short_list_rail_thumb_marks_the_selected_entry() {
+        let mut app = app_with_sessions();
+        app.cursor = 0;
+        let height = 30;
+        let mut terminal = Terminal::new(TestBackend::new(120, height)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let mut selected: Vec<u16> = Vec::new();
+        let mut thumb: Vec<u16> = Vec::new();
+        for y in 0..height {
+            if buf[(0, y)].bg == Color::Indexed(15) {
+                selected.push(y);
+            }
+            let cell = &buf[(59, y)];
+            if cell.symbol() == RAIL_THUMB && cell.modifier.contains(Modifier::BOLD) {
+                thumb.push(y);
+            }
+        }
+        assert!(!selected.is_empty(), "no selected gutter");
+        assert_eq!(thumb, selected, "thumb rows must match the selected entry");
+        for &y in &thumb {
+            assert_eq!(buf[(59, y)].fg, buf[(0, y)].fg, "row {y} hue");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3586,7 +3617,8 @@ mod rail_tests {
     #[test]
     fn scroll_rail_pad_rows_stay_track() {
         let statuses = vec!["working".to_string(), "working".to_string()];
-        let rail = scroll_rail(&statuses, 2, 5, 0, 3, 3, 1, Profile::TrueColor);
+        // Row 0 is the selected row in allRows. `pad_top` moves it to slot 3.
+        let rail = scroll_rail(&statuses, 2, 5, 0, 3, 0, 1, Profile::TrueColor);
         assert_eq!(rail.len(), 5);
         for i in 0..3 {
             assert_eq!(
@@ -3598,6 +3630,25 @@ mod rail_tests {
         }
         assert_eq!(rail[3].1.fg, Some(Color::Indexed(2)));
         assert_eq!(rail[4].1.fg, Some(Color::Indexed(RAIL_TRACK_HUE)));
+    }
+
+    /// A short list pads the top of the frame. The thumb follows the
+    /// selected entry into the padded slot instead of sitting `pad_top` rows
+    /// high with a neighbour's status hue.
+    #[test]
+    fn rail_thumb_follows_pad_top_shift() {
+        let statuses = vec![
+            "idle".to_string(),
+            "halted".to_string(),
+            "working".to_string(),
+        ];
+        let rail = scroll_rail(&statuses, 3, 12, 0, 9, 2, 1, Profile::TrueColor);
+        assert_eq!(rail.len(), 12);
+        for (i, row) in rail.iter().enumerate() {
+            let thumb = format!("{:?}", row.1).contains("bold()");
+            assert_eq!(thumb, i == 11, "rail row {i}: {row:?}");
+        }
+        assert_eq!(rail[11].1.fg, Some(Color::Indexed(2)));
     }
 
     /// The rail cell must close any style the truncation left open, or the
