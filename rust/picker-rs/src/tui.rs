@@ -1,9 +1,9 @@
 // ratatui port of the Bubble Tea picker TUI (`internal/picker/picker.go`).
 //
 // ADR-002: layout, content, keybindings and behavior match the Go picker 1:1.
-// Byte-identical ANSI output is not attempted. The one deliberate upgrade is the
-// fuzzy filter: the Go picker matches a plain substring, this one uses the
-// fzf-style scorer in [`crate::fuzzy`] and highlights the matched characters.
+// Byte-identical ANSI output is not the goal. The filter matches a contiguous,
+// case-insensitive substring first and falls back to a gapped match when no row
+// holds one. [`crate::fuzzy`] supplies that predicate and the highlight scorer.
 //
 // Everything that does not touch the terminal is a pure function over
 // `(session, query, width)`, so the row renderer and the geometry are unit tested.
@@ -2305,7 +2305,7 @@ mod tests {
     fn draw_survives_a_filter_and_a_rename_frame() {
         for (width, height) in SIZES {
             let mut app = app_with_sessions();
-            app.filter = "tcm".to_string();
+            app.filter = "picker".to_string();
             app.reconcile();
             screen(&mut app, width, height);
             app.mode = Mode::Rename;
@@ -2323,7 +2323,7 @@ mod tests {
         // Draw twice on one buffer. The second frame is shorter than the
         // first, so a stale cell shows up as a doubled fragment.
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
-        app.filter = "tcm".to_string();
+        app.filter = "picker".to_string();
         app.reconcile();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
         let buf = terminal.backend().buffer().clone();
@@ -2598,6 +2598,84 @@ mod tests {
         app.filter_cursor = cursor;
         app.visible = (0..app.sessions.len()).collect();
         app
+    }
+
+    /// Sessions shaped like the host registry: every row shares the model, cwd,
+    /// status, and agent fields whose letters scatter across all queries.
+    fn real_like_app() -> App {
+        let mut app = app_with_sessions();
+        app.sessions = vec![
+            json!({
+                "id": "s0",
+                "title": "agent-sesh",
+                "last_prompt": "entries are not being filtered correctly",
+                "cwd": "/home/agent/NixConfig",
+                "branch": "main",
+                "status": "halted",
+                "agent": "pi",
+                "model": "DeepSeek V4.1 Flash (balanced)",
+            }),
+            json!({
+                "id": "s1",
+                "title": "mind-master",
+                "last_prompt": "no need via pnpm no? vp wraps pnpm no?",
+                "tmux_session": "twc-mind",
+                "cwd": "/home/agent/drpom/twc-mind/twc-mind",
+                "branch": "main",
+                "status": "idle",
+                "agent": "pi",
+                "model": "DeepSeek V4.1 Flash (balanced)",
+            }),
+            json!({
+                "id": "s2",
+                "title": "tcm-master",
+                "last_prompt": "1714 should get a recording to show the whole flow",
+                "tmux_session": "tcm_mattmak-staging",
+                "cwd": "/home/agent/drpom/tcm/tcm.mattmak-staging",
+                "branch": "mattmak/staging",
+                "status": "halted",
+                "agent": "pi",
+                "model": "DeepSeek V4.1 Flash (balanced)",
+            }),
+        ];
+        app.visible = (0..app.sessions.len()).collect();
+        app
+    }
+
+    #[test]
+    fn typing_a_query_rebuilds_the_visible_list_and_selection() {
+        let mut app = real_like_app();
+        for c in "agent-sesh".chars() {
+            press(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        assert_eq!(app.filter, "agent-sesh");
+        assert_eq!(app.visible, vec![0], "the query narrows the visible list");
+        assert_eq!(app.cursor, 0);
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        let selected = app.selected().expect("a filtered row stays selectable");
+        assert_eq!(selected["title"], "agent-sesh");
+    }
+
+    #[test]
+    fn mid_string_edit_and_backspace_rebuild_the_visible_list() {
+        let mut app = real_like_app();
+        for c in "agent-sesh".chars() {
+            press(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        assert_eq!(app.visible, vec![0]);
+        press(&mut app, KeyCode::Home, KeyModifiers::NONE);
+        press(&mut app, KeyCode::Char('z'), KeyModifiers::NONE);
+        assert_eq!(app.filter, "zagent-sesh");
+        assert!(
+            app.visible.is_empty(),
+            "a mid-string edit that breaks the match empties the list"
+        );
+        press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
+        assert_eq!(app.filter, "agent-sesh");
+        assert_eq!(app.visible, vec![0], "backspace restores the matching row");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        let selected = app.selected().expect("a filtered row stays selectable");
+        assert_eq!(selected["title"], "agent-sesh");
     }
 
     #[test]

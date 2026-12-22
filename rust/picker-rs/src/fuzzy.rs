@@ -1,8 +1,13 @@
-//! fzf-style fuzzy scorer for the picker TUI.
+//! Picker text filter and match highlight scorer.
 //!
-//! The Go picker filters with a plain substring test. The Rust picker upgrades that
-//! to a subsequence match, so a query like `mybr` finds `main/my-branch`. The same
-//! scorer drives the filter and the match highlighting, so both stay in step.
+//! The filter first keeps an item when its haystack contains the query as a
+//! contiguous, case-insensitive substring. The picker haystack joins every
+//! session field, so a gapped subsequence match lets one query match every row
+//! through letters scattered across those fields. Only when no item holds the
+//! query as a run does the filter fall back to the gapped scorer.
+//!
+//! Highlighting always uses the gapped fzf-style scorer below, so a query like
+//! `mybr` still marks `main/my-branch` when the row is shown.
 //!
 //! Scoring rules, in order of weight:
 //!
@@ -95,9 +100,11 @@ pub fn score(haystack: &str, query: &str) -> i64 {
     match_positions(haystack, query).map_or(NO_MATCH, |m| m.score)
 }
 
-/// True when the query matches the text. An empty query matches everything.
+/// True when the query occurs in the text without a gap, ignoring case and
+/// surrounding whitespace. An empty query matches everything.
 pub fn matches(haystack: &str, query: &str) -> bool {
-    match_positions(haystack, query).is_some()
+    let needle = query.trim().to_lowercase();
+    needle.is_empty() || haystack.to_lowercase().contains(&needle)
 }
 
 /// Display columns of the matched characters, empty when there is no match.
@@ -106,18 +113,28 @@ pub fn matched_columns(haystack: &str, query: &str) -> Vec<usize> {
 }
 
 /// Indices of the items that match, in input order. The Go picker keeps registry
-/// order, so this does not re-rank.
+/// order, so this does not re-rank. Contiguous matches narrow the list first; the
+/// gapped scorer only widens it when no item holds the query as a run.
 pub fn filter<I>(items: I, query: &str) -> Vec<usize>
 where
     I: IntoIterator,
     I::Item: AsRef<str>,
 {
-    items
-        .into_iter()
-        .enumerate()
-        .filter(|(_, text)| matches(text.as_ref(), query))
-        .map(|(i, _)| i)
-        .collect()
+    let mut contiguous = Vec::new();
+    let mut gapped = Vec::new();
+    for (i, text) in items.into_iter().enumerate() {
+        let text = text.as_ref();
+        if matches(text, query) {
+            contiguous.push(i);
+        } else if match_positions(text, query).is_some() {
+            gapped.push(i);
+        }
+    }
+    if contiguous.is_empty() {
+        gapped
+    } else {
+        contiguous
+    }
 }
 
 fn eq_ignore_case(a: char, b: char) -> bool {
@@ -136,19 +153,43 @@ mod tests {
     }
 
     #[test]
-    fn subsequence_must_be_in_order() {
-        assert!(matches("foobar", "fbr"));
+    fn filter_prefers_contiguous_and_falls_back_to_gaps() {
+        let items = ["fbr here", "foobar"];
+        assert_eq!(
+            filter(items.iter(), "fbr"),
+            vec![0],
+            "a contiguous run excludes a gapped match"
+        );
+        let gapped = ["scatter f b r"];
+        assert_eq!(
+            filter(gapped.iter(), "fbr"),
+            vec![0],
+            "no run anywhere keeps the gapped score"
+        );
+    }
+
+    #[test]
+    fn filter_requires_a_contiguous_run() {
+        assert!(matches("foobar", "oob"));
+        assert!(!matches("foobar", "fbr"), "a gapped query does not match");
         assert!(!matches("foobar", "bfr"));
         assert_eq!(NO_MATCH, score("foobar", "xyz"));
     }
 
     #[test]
-    fn matching_ignores_case() {
-        assert!(matches("MyBranch", "mb"));
-        assert!(matches("mybranch", "MB"));
+    fn scorer_accepts_a_gapped_subsequence() {
+        assert!(match_positions("foobar", "fbr").is_some());
+        assert!(match_positions("MyBranch", "mb").is_some());
+    }
+
+    #[test]
+    fn matching_ignores_case_and_whitespace() {
+        assert!(matches("MyBranch", "mybranch"));
+        assert!(matches("mybranch", "MYBRANCH"));
+        assert!(matches("mybranch", "  branch  "));
         assert_eq!(
-            matched_columns("MyBranch", "MB"),
-            matched_columns("mybranch", "mb")
+            matched_columns("MyBranch", "Branch"),
+            matched_columns("mybranch", "BRANCH")
         );
     }
 
